@@ -54,6 +54,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: ASIO SDK (Steinberg, for low-latency ASIO drivers; build continues without it if the download fails)
+        shell: pwsh
+        run: |
+          try {
+            Invoke-WebRequest -Uri "https://www.steinberg.net/asiosdk" -OutFile "$env:TEMP\asiosdk.zip" -UserAgent "Mozilla/5.0"
+            Expand-Archive -Force "$env:TEMP\asiosdk.zip" "$env:TEMP\asiosdk-unzip"
+            $dir = Get-ChildItem "$env:TEMP\asiosdk-unzip" -Directory | Where-Object { Test-Path "$($_.FullName)\common\iasiodrv.h" } | Select-Object -First 1
+            if ($dir) { Move-Item $dir.FullName ASIOSDK; Write-Host "ASIO SDK ready" } else { Write-Host "::warning::ASIO SDK zip had an unexpected layout - building without ASIO" }
+          } catch { Write-Host "::warning::Could not download the ASIO SDK - building without ASIO (WASAPI only): $_" }
+
       - name: Configure
         shell: bash
         run: |
