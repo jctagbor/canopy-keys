@@ -1,0 +1,90 @@
+<p align="center">
+  <img src="docs/media/play-tab.png" alt="Canopy Keys" width="760">
+</p>
+
+<h1 align="center">Canopy Keys</h1>
+<p align="center"><b>Every SoundFont you own, in one rack, on stage. Zero fuss, low latency.</b></p>
+<p align="center">
+  Free &nbsp;·&nbsp; Mac + Windows &nbsp;·&nbsp; AU (MainStage / Logic) &nbsp;·&nbsp; VST3 (Ableton, Studio One, Reaper, FL Studio…) &nbsp;·&nbsp; Standalone app
+</p>
+<p align="center">
+  <a href="https://github.com/jctagbor/canopy-keys/releases/latest"><b>⬇ Download the latest release</b></a>
+</p>
+
+---
+
+You have a folder of `.sf2` files — that perfect Rhodes, a choir, a cathedral organ, a bass you found years ago. Canopy Keys loads **up to eight of them at once**, gives each its own key range, velocity range, level and transpose, and plays them from any MIDI keyboard with the latency of your audio interface — nothing added. It's the sibling of [Canopy Pads](https://github.com/jctagbor/canopy-pads): the two talk to each other, so one keyboard and one footswitch run both.
+
+## Install (2 minutes)
+
+**Mac** — download `Canopy-Keys-…-mac.dmg` from [Releases](https://github.com/jctagbor/canopy-keys/releases/latest), open it, double-click the installer. It puts the app in Applications and the AU + VST3 plugins where MainStage, Logic and Ableton look for them. Apple Silicon and Intel, macOS 11 and up.
+
+> macOS will say it "cannot verify the developer" the first time — this is a free community build. **Right-click the installer → Open → Open.** Once.
+
+**Windows** — download `Canopy-Keys-…-windows-setup.exe`, run it. Installs the app and the VST3. Windows 10/11, 64-bit.
+
+Then restart your music software.
+
+**Build it yourself** (no releases yet, or you want the latest): download this repo, then double-click `Build Canopy Keys (Mac).command` or right-click `Build Canopy Keys (Windows).bat` → Run as administrator. The script fetches the free compiler tools if needed; first build takes 10–20 minutes.
+
+## Quick start
+
+1. Open **Canopy Keys** (or add it as an instrument in MainStage / your DAW).
+2. **Drop one or more `.sf2` files on the window**, or click **+ Add SoundFont**. Each file lands on its own layer.
+3. Pick a preset from the drop-down on the layer (type in the search box on the **Layers** tab if the font has hundreds).
+4. Play.
+
+Standalone: click **Options** (top-left) to choose your audio interface, buffer size and MIDI keyboard. No keyboard handy? `A W S E D F T G Y H U J` = C through B, `Z`/`X` octave, **Esc** panic, **Space** notes off, **[ ]** step the setlist.
+
+## What's inside
+
+| | |
+|---|---|
+| **8 layers** | Any `.sf2` on each, all playing at once. Load the same file twice with different presets. |
+| **Splits & layers** | Per layer: key range (**Learn range from keyboard** — play the lowest and highest key), velocity range, transpose ±24, fine tune, level, pan, MIDI channel (omni or 1–16) |
+| **Velocity curve** | Softer or harder response per layer, so a sampled piano feels right on *your* keyboard |
+| **Sustain & bend** | Sustain pedal and pitch bend per layer (turn them off for a pad or organ layer), bend range 0–24 |
+| **Effects** | Reverb (size + mix) and chorus on the master bus |
+| **Setlist** | Save the entire rack — every file, preset, range and level — as a named item. Step with arrows, a footswitch, or `[` `]`. Save/load as a file. |
+| **MIDI learn** | Any pedal or knob → Next / Previous / Panic / Notes off / Master volume / Toggle any layer |
+| **Latency** | Voices are pre-allocated, loading happens on a background thread, and the audio thread never takes a lock or allocates memory. Your buffer size *is* your latency. |
+| **Canopy Link** | Works with Canopy Pads — see below |
+| **Big fonts** | Loads happen in the background with a progress note on the layer; a 1 GB piano takes a few seconds and the rack keeps playing while it loads |
+
+<p align="center"><img src="docs/media/layers-tab.png" width="700"></p>
+
+### Canopy Link: Keys + Pads together
+
+Canopy Pads drones from the bottom octave of your keyboard; Canopy Keys plays everything above it. They're built to share one keyboard and one footswitch:
+
+- **Pads zone.** Keys leaves the drone zone (C1–B1 by default, same as Pads) **silent**, so your piano never plays in the pad octave. Set it on the **MIDI & Link** tab (there's a Learn button) to match whatever zone you use in Pads.
+- **Inside MainStage / a DAW:** put Pads and Keys on two instrument strips listening to the same keyboard. Done — Pads ignores notes outside its zone, Keys ignores notes inside it.
+- **Standalone on Mac:** Keys publishes a virtual MIDI port called **Canopy Link**. In Canopy Pads' Options, pick it as a MIDI input. Keys forwards the pad-zone notes to it (or everything, your choice).
+- **Standalone on Windows:** install the free [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html), create a port, choose it as Keys' link output and as Pads' MIDI input.
+- **One footswitch for both setlists.** When Keys steps its setlist it sends **CC 111** (next) / **CC 110** (prev) on the link. In Pads, MIDI-learn *Next setlist item* to CC 111 and *Previous* to CC 110 — then the footswitch mapped in Keys moves both. (Keys can also **import a Canopy Pads setlist** so the two lists share names and order.)
+
+### Recipes
+
+- **Sunday keys** — L1 piano (full range), L2 strings at 35% from C3 up, L3 bass below C3 transposed −12, reverb 15%
+- **Worship layer** — L1 Rhodes, L2 pad at 30% with sustain pedal *off* so it keeps blooming while the Rhodes chords release
+- **Choir swell** — L1 choir from C4 up with velocity range 1–80, L2 brighter choir same range velocity 81–127: play harder, get the bigger choir
+
+## Latency
+
+Canopy Keys adds no latency of its own — what you get is the audio interface's buffer. In the standalone app: **Options → Audio** and pick the smallest buffer your interface handles cleanly (64 or 128 samples is typical; 128 samples at 48 kHz is 2.7 ms). The Play tab shows the current figure.
+
+- **Mac:** CoreAudio, any interface, nothing to install.
+- **Windows:** choose your interface's **ASIO** driver (the Windows build script fetches Steinberg's ASIO SDK from Steinberg so the build supports it), or **Windows Audio (Exclusive Mode)** if you have no ASIO driver. Plain shared-mode Windows Audio adds 10–30 ms and is only for checking sounds.
+
+## How it compares
+
+n-Track Studio Suite+ is a full DAW with a multilayer sampler, 400+ sample instruments and a loop library. Canopy Keys is not a DAW — it's the one job a live keys player actually needs done, done better: unlimited `.sf2` libraries (yours, free, no subscription), eight at once with real splits and velocity layers, a setlist that recalls the whole rack with one footswitch, latency that's just your interface, and a link to Canopy Pads. Open source, MIT, no account, no yearly fee.
+
+## Technical
+
+- JUCE 8 · C++17 · CMake. Synthesis via [TinySoundFont](https://github.com/schellingb/TinySoundFont) (MIT), vendored in `Source/Engine/tsf.h`. Samples are kept in RAM as 32-bit float (a 100 MB `.sf2` uses ~200 MB). `.sf2` only — compressed `.sf3` must be converted first (Polyphone does it).
+- The engine (`Source/Engine`) has no JUCE dependency and a headless test: `g++ -O2 -std=c++17 Source/Engine/EngineTest.cpp Source/Engine/SoundFont.cpp Source/Engine/LayerRack.cpp -o engine_test && ./engine_test some.sf2`.
+- The plugin logic has one too: `cmake --build build --target canopy_test`, then run it with an `.sf2`.
+- Installers: `packaging/make-mac-installer.sh 1.0.0` (DMG with a .pkg) and `packaging/windows-installer.iss` (Inno Setup).
+
+Made by **John Carl Tagbor** · Tagbor Audio · MIT License. If it helps your Sunday, tell another keys player.

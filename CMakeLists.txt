@@ -1,0 +1,117 @@
+cmake_minimum_required(VERSION 3.22)
+project(CanopyKeys VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build a universal Mac binary")
+
+# JUCE: use a local checkout if present (./JUCE), otherwise fetch it.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
+    add_subdirectory(JUCE)
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG 8.0.4
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(JUCE)
+endif()
+
+# ASIO on Windows (lowest latency). Steinberg's SDK can't be redistributed, so the Windows build
+# script downloads it into ./ASIOSDK; if it's there we turn ASIO on.
+set(CANOPY_ASIO OFF)
+if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ASIOSDK/common/iasiodrv.h")
+    set(CANOPY_ASIO ON)
+    message(STATUS "ASIO SDK found - ASIO support enabled")
+endif()
+
+# On macOS the AU/VST3 are copied straight into ~/Library/Audio/Plug-Ins. On Windows copying into
+# Program Files needs admin rights, so the build script does that step instead.
+if(APPLE)
+    set(CANOPY_COPY_AFTER_BUILD TRUE)
+else()
+    set(CANOPY_COPY_AFTER_BUILD FALSE)
+endif()
+
+if(APPLE)
+    set(CANOPY_FORMATS AU VST3 Standalone)
+else()
+    set(CANOPY_FORMATS VST3 Standalone)
+endif()
+
+juce_add_plugin(CanopyKeys
+    COMPANY_NAME "Tagbor Audio"
+    BUNDLE_ID "com.tagboraudio.canopykeys"
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT TRUE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    COPY_PLUGIN_AFTER_BUILD ${CANOPY_COPY_AFTER_BUILD}
+    PLUGIN_MANUFACTURER_CODE Tgbr
+    PLUGIN_CODE Ckys
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    VST3_CATEGORIES Instrument Sampler
+    FORMATS ${CANOPY_FORMATS}
+    PRODUCT_NAME "Canopy Keys")
+
+juce_generate_juce_header(CanopyKeys)
+
+set(CANOPY_ENGINE_SOURCES
+    Source/Engine/SoundFont.cpp
+    Source/Engine/LayerRack.cpp)
+
+target_sources(CanopyKeys PRIVATE
+    ${CANOPY_ENGINE_SOURCES}
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp)
+
+set(CANOPY_DEFS
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_REPORT_APP_USAGE=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+if(CANOPY_ASIO)
+    list(APPEND CANOPY_DEFS JUCE_ASIO=1)
+    target_include_directories(CanopyKeys PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ASIOSDK/common")
+endif()
+if(WIN32)
+    list(APPEND CANOPY_DEFS JUCE_WASAPI=1 JUCE_DIRECTSOUND=1)
+endif()
+# Linux is only used for headless compile checks of this project; keep its dependency list minimal.
+if(UNIX AND NOT APPLE)
+    list(APPEND CANOPY_DEFS JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XSHM=0 JUCE_USE_XCURSOR=0 JUCE_ALSA=0 JUCE_JACK=0 JUCE_USE_FREETYPE=1)
+endif()
+
+target_compile_definitions(CanopyKeys PUBLIC ${CANOPY_DEFS})
+
+target_link_libraries(CanopyKeys
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+# Headless engine test (no JUCE): loads an .sf2, plays through the rack, checks the output.
+add_executable(canopy_engine_test Source/Engine/EngineTest.cpp ${CANOPY_ENGINE_SOURCES})
+set_target_properties(canopy_engine_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+# Headless processor test: exercises the plugin logic (loading, setlist, MIDI learn, state) without a host.
+juce_add_console_app(canopy_test PRODUCT_NAME "canopy_test")
+target_sources(canopy_test PRIVATE Source/TestHarness.cpp ${CANOPY_ENGINE_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_compile_definitions(canopy_test PRIVATE ${CANOPY_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 "JucePlugin_Name=\"Canopy Keys\"" "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
+target_link_libraries(canopy_test PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+juce_generate_juce_header(canopy_test)
+set_target_properties(canopy_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+# Developer tool: opens the editor with a SoundFont loaded, for screenshots without a host.
+juce_add_gui_app(canopy_ui_preview PRODUCT_NAME "canopy_ui_preview")
+target_sources(canopy_ui_preview PRIVATE Source/UiPreview.cpp ${CANOPY_ENGINE_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_compile_definitions(canopy_ui_preview PRIVATE ${CANOPY_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 "JucePlugin_Name=\"Canopy Keys\"" "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
+target_link_libraries(canopy_ui_preview PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+juce_generate_juce_header(canopy_ui_preview)
+set_target_properties(canopy_ui_preview PROPERTIES EXCLUDE_FROM_ALL TRUE)

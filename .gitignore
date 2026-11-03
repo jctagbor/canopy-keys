@@ -1,0 +1,8 @@
+build/
+JUCE/
+JUCE
+ASIOSDK/
+dist/
+*.dmg
+*.exe
+.DS_Store
