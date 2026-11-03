@@ -41,6 +41,8 @@ else()
 endif()
 
 juce_add_plugin(CanopyKeys
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/docs/icon/icon-1024.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/docs/icon/icon-256.png"
     COMPANY_NAME "Tagbor Audio"
     BUNDLE_ID "com.tagboraudio.canopykeys"
     IS_SYNTH TRUE
