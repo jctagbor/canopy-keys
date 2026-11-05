@@ -2,8 +2,18 @@
 // Copyright (c) 2026 John Carl Tagbor (Tagbor Audio). MIT License.
 
 #include "SoundFont.h"
+#include "SampleStore.h"
 #include <algorithm>
+#include <mutex>
 #include <string>
+#include <cstdio>
+#if defined(_WIN32)
+ #define WIN32_LEAN_AND_MEAN
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
 
 // tsf.h is third-party C; keep its warnings out of our build.
 #if defined(__clang__)
@@ -49,24 +59,17 @@ SoundFont::SoundFont() {}
 SoundFont::~SoundFont()
 {
     if (font != nullptr) tsf_close (font);
+    store.reset();
 }
 
-bool SoundFont::load (const void* bytes, size_t numBytes, double sr, int voices, std::string& error)
+static bool looksLikeSf2 (const char* p, size_t n)
 {
-    if (font != nullptr) { tsf_close (font); font = nullptr; }
-    presetList.clear();
-    activePreset = -1;
+    return n >= 12 && p[0] == 'R' && p[1] == 'I' && p[2] == 'F' && p[3] == 'F' && p[8] == 's' && p[9] == 'f' && p[10] == 'b' && p[11] == 'k';
+}
 
-    if (bytes == nullptr || numBytes < 12) { error = "File is empty"; return false; }
-    if (numBytes > (size_t) 0x7fffffff) { error = "File is larger than 2 GB"; return false; }
-
-    const char* p = (const char*) bytes;
-    if (! (p[0] == 'R' && p[1] == 'I' && p[2] == 'F' && p[3] == 'F' && p[8] == 's' && p[9] == 'f' && p[10] == 'b' && p[11] == 'k'))
-    {
-        error = "Not a SoundFont (.sf2) file";
-        return false;
-    }
-
+static bool preflight (const char* p, size_t numBytes, std::string& error)
+{
+    if (! looksLikeSf2 (p, numBytes)) { error = "Not a SoundFont (.sf2) file"; return false; }
     // RIFF declares its own length; a shorter file was cut off while downloading or copying.
     const size_t declared = (size_t) ((unsigned char) p[4] | ((unsigned char) p[5] << 8) | ((unsigned char) p[6] << 16) | ((size_t) (unsigned char) p[7] << 24)) + 8;
     if (declared > numBytes + 1)
@@ -82,20 +85,118 @@ bool SoundFont::load (const void* bytes, size_t numBytes, double sr, int voices,
         error = "This is a compressed SoundFont (version 3 / .sf3). Convert it to .sf2 with Polyphone and load that.";
         return false;
     }
+    return true;
+}
+
+bool SoundFont::load (const void* bytes, size_t numBytes, double sr, int voices, std::string& error)
+{
+    if (font != nullptr) { tsf_close (font); font = nullptr; }
+    store.reset();
+    presetList.clear();
+    activePreset = -1;
+
+    if (bytes == nullptr || numBytes < 12) { error = "File is empty"; return false; }
+    if (numBytes > (size_t) 0x7fffffff) { error = "File is larger than 2 GB"; return false; }
+    if (! preflight ((const char*) bytes, numBytes, error)) return false;
 
     font = tsf_load_memory (bytes, (int) numBytes);
-    if (font == nullptr)
-    {
-        error = "Could not read this SoundFont - the file may be damaged.";
-        return false;
-    }
+    if (font == nullptr) { error = "Could not read this SoundFont - the file may be damaged."; return false; }
+    sampleMemory = numBytes * 2;   // 16-bit in the file, float in RAM
+    return finishLoad (sr, voices, error);
+}
 
+// tsf_stream over a FILE*, with tell() so the loader can record where the sample pool starts.
+struct FileStream
+{
+    std::FILE* f;
+    static int read (void* d, void* ptr, unsigned int size) { return (int) std::fread (ptr, 1, size, ((FileStream*) d)->f); }
+    static int skip (void* d, unsigned int count)
+    {
+       #if defined(_WIN32)
+        return _fseeki64 (((FileStream*) d)->f, (long long) count, SEEK_CUR) == 0;
+       #else
+        return fseeko (((FileStream*) d)->f, (off_t) count, SEEK_CUR) == 0;
+       #endif
+    }
+    static unsigned long long tell (void* d)
+    {
+       #if defined(_WIN32)
+        return (unsigned long long) _ftelli64 (((FileStream*) d)->f);
+       #else
+        return (unsigned long long) ftello (((FileStream*) d)->f);
+       #endif
+    }
+};
+
+bool SoundFont::loadStreaming (const std::string& path, double sr, int voices, std::string& error, uint32_t preloadFrames)
+{
+    if (font != nullptr) { tsf_close (font); font = nullptr; }
+    store.reset();
+    presetList.clear();
+    activePreset = -1;
+
+    std::FILE* f = nullptr;
+   #if defined(_WIN32)
+    {
+        // open through the store's own helper rules: UTF-8 path -> wide
+        const int n = MultiByteToWideChar (CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+        std::wstring w ((size_t) (n > 0 ? n : 1), L'\0');
+        if (n > 0) MultiByteToWideChar (CP_UTF8, 0, path.c_str(), -1, &w[0], n);
+        f = _wfopen (w.c_str(), L"rb");
+    }
+   #else
+    f = std::fopen (path.c_str(), "rb");
+   #endif
+    if (f == nullptr) { error = "Could not open file"; return false; }
+
+    // Header checks on the first 4 KB, file size from the OS.
+    char head[4096];
+    const size_t got = std::fread (head, 1, sizeof (head), f);
+   #if defined(_WIN32)
+    _fseeki64 (f, 0, SEEK_END); const unsigned long long fileSize = (unsigned long long) _ftelli64 (f); _fseeki64 (f, 0, SEEK_SET);
+   #else
+    fseeko (f, 0, SEEK_END); const unsigned long long fileSize = (unsigned long long) ftello (f); fseeko (f, 0, SEEK_SET);
+   #endif
+    if (got < 12) { std::fclose (f); error = "File is empty"; return false; }
+    if (! preflight (head, (size_t) fileSize, error)) { std::fclose (f); return false; }
+
+    store = SampleStore::open (path, error);
+    if (store == nullptr) { std::fclose (f); return false; }
+
+    {
+        // tsf_load_streaming hands the provider over through file-scope state; one parse at a time.
+        static std::mutex parseLock;
+        std::lock_guard<std::mutex> lock (parseLock);
+        FileStream fs { f };
+        tsf_stream stream { &fs, &FileStream::read, &FileStream::skip, &FileStream::tell };
+        font = tsf_load_streaming (&stream, store.get());
+    }
+    std::fclose (f);
+    if (font == nullptr) { store.reset(); error = "Could not read this SoundFont - the file may be damaged."; return false; }
+
+    if (! store->setSampleRegion (font->fontSampleOffsetBytes, font->fontSampleCount, error)) { tsf_close (font); font = nullptr; store.reset(); return false; }
+
+    // Pin the head of every sample region so notes start instantly from RAM.
+    for (int i = 0; i < font->presetNum; ++i)
+        for (struct tsf_region* r = font->presets[i].regions, *e = r + font->presets[i].regionNum; r != e; ++r)
+        {
+            if (r->end <= r->offset) continue;
+            const uint32_t len = std::min<uint32_t> (preloadFrames, r->end - r->offset);
+            store->pinRange (r->offset, len);
+        }
+    sampleMemory = store->residentBytes();
+    sourcePath = path;
+    return finishLoad (sr, voices, error);
+}
+
+bool SoundFont::finishLoad (double sr, int voices, std::string& error)
+{
     sampleRate = sr;
     maxVoices = voices < 8 ? 8 : voices;
     tsf_set_output (font, TSF_STEREO_INTERLEAVED, (int) sampleRate, 0.0f);
     if (! tsf_set_max_voices (font, maxVoices))
     {
-        tsf_close (font); font = nullptr;
+        tsf_close (font); font = nullptr; store.reset();
         error = "Out of memory while preparing voices";
         return false;
     }
@@ -111,10 +212,7 @@ bool SoundFont::load (const void* bytes, size_t numBytes, double sr, int voices,
         if (info.name.empty()) info.name = "Preset " + std::to_string (i + 1);
         presetList.push_back (info);
     }
-    if (n == 0) { tsf_close (font); font = nullptr; error = "This SoundFont has no presets"; return false; }
-
-    // Rough RAM figure: the sf2 stores 16-bit samples, tsf keeps them as 32-bit float.
-    sampleMemory = numBytes * 2;
+    if (n == 0) { tsf_close (font); font = nullptr; store.reset(); error = "This SoundFont has no presets"; return false; }
 
     // Create channel 0 now (allocates) and pick the first preset.
     tsf_channel_set_presetindex (font, kChannel, 0);
@@ -123,6 +221,36 @@ bool SoundFont::load (const void* bytes, size_t numBytes, double sr, int voices,
     activePreset = 0;
     return true;
 }
+
+void SoundFont::prefetch (float lookaheadSeconds)
+{
+    if (font == nullptr || store == nullptr) return;
+    for (struct tsf_voice* v = font->voices, *end = v + font->voiceNum; v != end; ++v)
+    {
+        if (v->playingPreset == -1 || v->region == nullptr) continue;
+        const struct tsf_region* r = v->region;
+        const double ratio = tsf_timecents2Secsd (v->pitchInputTimecents) * v->pitchOutputFactor;
+        const uint32_t ahead = (uint32_t) std::min (1e8, ratio * lookaheadSeconds * sampleRate) + SampleStore::kPageFrames;
+        const uint32_t cur = (uint32_t) v->sourceSamplePosition;
+        const bool looping = v->loopStart < v->loopEnd;
+        const uint32_t stopAt = looping ? std::min (r->end, v->loopEnd + 1u) : r->end;
+        const uint32_t to = std::min<uint64_t> ((uint64_t) cur + ahead, stopAt);
+        int budget = 8;
+        for (uint32_t pg = cur >> SampleStore::kPageShift; pg <= (to >> SampleStore::kPageShift) && budget > 0; ++pg, --budget)
+            store->request (pg);
+        if (looping && (uint64_t) cur + ahead > v->loopEnd)
+        {
+            // We'll wrap inside the lookahead window: fetch the start of the loop too.
+            const uint64_t over = (uint64_t) cur + ahead - v->loopEnd;
+            const uint32_t to2 = (uint32_t) std::min<uint64_t> ((uint64_t) v->loopStart + over, v->loopEnd);
+            for (uint32_t pg = v->loopStart >> SampleStore::kPageShift; pg <= (to2 >> SampleStore::kPageShift) && budget > 0; ++pg, --budget)
+                store->request (pg);
+        }
+    }
+}
+
+unsigned SoundFont::missCount() const { return font != nullptr ? font->canopyMisses : 0; }
+size_t SoundFont::resident() const { return store != nullptr ? store->residentBytes() : sampleMemory; }
 
 int SoundFont::findPreset (int bank, int program) const
 {
@@ -183,6 +311,16 @@ void SoundFont::render (float* out, int numFrames, bool mix)
         return;
     }
     tsf_render_float (font, out, numFrames, mix ? 1 : 0);
+}
+
+void SoundFont::renderSubset (float* out, int numFrames, bool mix, int first, int stride)
+{
+    if (font == nullptr)
+    {
+        if (! mix) for (int i = 0; i < numFrames * 2; ++i) out[i] = 0.0f;
+        return;
+    }
+    tsf_render_float_subset (font, out, numFrames, mix ? 1 : 0, first, stride);
 }
 
 int SoundFont::activeVoices() const

@@ -9,6 +9,7 @@
 
 #pragma once
 #include "SoundFont.h"
+#include "RenderPool.h"
 #include <atomic>
 #include <array>
 #include <cstdint>
@@ -81,6 +82,9 @@ public:
 
     // --- audio thread ---------------------------------------------------
     void prepare (double sampleRate, int maxBlockSize, int maxVoicesPerLayer);
+    // Not from the audio thread: number of CPU threads used to render voices (1 = audio thread only).
+    void setRenderThreads (int n) { pool.setThreads (n); }
+    int  renderThreads() const { return pool.threads(); }
     void setLayerSettings (int index, const LayerSettings& s) { settings[(size_t) index] = s; }
     void setRackSettings (const RackSettings& s) { rack = s; }
     void installPending();   // call at the top of each block
@@ -108,7 +112,9 @@ private:
     std::array<LayerSettings, kMaxLayers> applied {};   // what the font currently has
     std::array<std::array<int16_t, 128>, kMaxLayers> played {};  // incoming note -> key sent to the font, -1 none
     std::array<bool, kMaxLayers> sustainDown {};
+    std::array<unsigned, kMaxLayers> lastMisses {};
     RackSettings rack;
+    RenderPool pool;
     double sampleRate = 48000.0;
     int maxBlock = 0;
     int maxVoices = 128;

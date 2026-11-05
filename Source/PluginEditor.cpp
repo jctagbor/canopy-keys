@@ -240,6 +240,8 @@ public:
         addAndMakeVisible (latency);
         styleLabel (voices, 12.0f, false, col::muted, juce::Justification::centredRight);
         addAndMakeVisible (voices);
+        styleLabel (stream, 12.0f, false, col::muted, juce::Justification::centredRight);
+        addAndMakeVisible (stream);
         styleLabel (link, 12.0f, true, col::accent, juce::Justification::centredRight);
         addAndMakeVisible (link);
 
@@ -282,7 +284,11 @@ public:
         const double sr = p.currentSampleRate();
         const int bs = p.currentBlockSize();
         latency.setText (juce::String (bs) + " samples @ " + juce::String (sr / 1000.0, 1) + " kHz  =  " + juce::String (1000.0 * bs / juce::jmax (1.0, sr), 1) + " ms", juce::dontSendNotification);
-        voices.setText (juce::String (p.activeVoices.load()) + " voices", juce::dontSendNotification);
+        voices.setText (juce::String (p.activeVoices.load()) + " voices  -  " + juce::String (p.rack.renderThreads()) + (p.rack.renderThreads() == 1 ? " core" : " cores"), juce::dontSendNotification);
+        const unsigned misses = KeysProcessor::streamingMisses();
+        stream.setText ("Streaming: " + juce::String (KeysProcessor::streamingResidentBytes() / 1048576) + " MB in RAM of " + juce::String (KeysProcessor::streamingBudgetBytes() / 1048576) + " MB cache  -  "
+                        + (misses == 0 ? juce::String ("no dropouts") : juce::String (misses) + " dropout" + (misses == 1 ? "" : "s")), juce::dontSendNotification);
+        stream.setColour (juce::Label::textColourId, misses == 0 ? col::muted : col::danger);
         const float pk = p.outputPeak.load();
         if (std::abs (pk - lastPeak) > 0.01f) { lastPeak = pk; repaint (meter); }
     }
@@ -309,11 +315,12 @@ public:
         allOff.setBounds (btns.removeFromLeft (84)); btns.removeFromLeft (6);
         panic.setBounds (btns.removeFromLeft (80));
 
-        auto right = top.removeFromRight (260);
+        auto right = top.removeFromRight (330);
         link.setBounds (right.removeFromTop (18));
         latency.setBounds (right.removeFromTop (18));
         voices.setBounds (right.removeFromTop (18));
-        meter = right.removeFromTop (14).withTrimmedTop (4).withTrimmedLeft (60);
+        stream.setBounds (right.removeFromTop (18));
+        meter = right.removeFromTop (12).withTrimmedTop (3).withTrimmedLeft (60);
 
         auto knobs = top.withTrimmedLeft (10);
         master.setBounds (knobs.removeFromLeft (90));
@@ -330,7 +337,7 @@ public:
 
     KeysEditor& ed;
     KeysProcessor& p;
-    juce::Label title, subtitle, latency, voices, link, hint;
+    juce::Label title, subtitle, latency, voices, stream, link, hint;
     juce::TextButton add, allOff, panic;
     Knob master { "MASTER" }, reverb { "REVERB" }, chorus { "CHORUS" };
     std::unique_ptr<SA> masterAtt, reverbAtt, chorusAtt;
@@ -484,7 +491,7 @@ public:
         heading.setText ("Layer " + juce::String (current + 1) + "  -  " + p.getLayerDisplayName (current), juce::dontSendNotification);
         juce::String st = p.getLayerStatus (current);
         if (sf != nullptr)
-            st = juce::String (sf->numPresets()) + " presets  -  ~" + juce::String (juce::jmax (1, juce::roundToInt (sf->sampleBytes() / 1048576.0))) + " MB in RAM  -  " + juce::String (sf->path());
+            st = juce::String (sf->numPresets()) + " presets  -  ~" + juce::String (juce::jmax (1, juce::roundToInt (sf->resident() / 1048576.0))) + " MB in RAM (streamed from disk)  -  " + juce::String (sf->path());
         else if (st.isEmpty()) st = "Click Load .sf2 (or drop a file on the window) to put a SoundFont on this layer.";
         info.setText (st, juce::dontSendNotification);
         if (sf != lastFont) { lastFont = sf; rebuildPresets (false); }
@@ -718,11 +725,18 @@ public:
         tuneL.setText ("Master tune", juce::dontSendNotification); styleLabel (tuneL, 12.0f, true, col::muted); addAndMakeVisible (tuneL);
         tuneS.setSliderStyle (juce::Slider::LinearHorizontal); tuneS.setTextBoxStyle (juce::Slider::TextBoxRight, false, 120, 18); tuneS.setDoubleClickReturnValue (true, 0.0); addAndMakeVisible (tuneS);
         tuneAtt = std::make_unique<SA> (p.apvts, ID::tune, tuneS);
+        cacheL.setText ("Sample cache", juce::dontSendNotification); styleLabel (cacheL, 12.0f, true, col::muted); addAndMakeVisible (cacheL);
+        cacheS.setSliderStyle (juce::Slider::LinearHorizontal); cacheS.setTextBoxStyle (juce::Slider::TextBoxRight, false, 80, 18); cacheS.setTextValueSuffix (" MB"); addAndMakeVisible (cacheS);
+        cacheAtt = std::make_unique<SA> (p.apvts, ID::cache, cacheS);
+        threadsL.setText ("Render threads", juce::dontSendNotification); styleLabel (threadsL, 12.0f, true, col::muted); addAndMakeVisible (threadsL);
+        threadsS.setSliderStyle (juce::Slider::LinearHorizontal); threadsS.setTextBoxStyle (juce::Slider::TextBoxRight, false, 54, 18); addAndMakeVisible (threadsS);
+        threadsAtt = std::make_unique<SA> (p.apvts, ID::threads, threadsS);
         voicesL.setText ("Voices per layer", juce::dontSendNotification); styleLabel (voicesL, 12.0f, true, col::muted); addAndMakeVisible (voicesL);
         voicesS.setSliderStyle (juce::Slider::LinearHorizontal); voicesS.setTextBoxStyle (juce::Slider::TextBoxRight, false, 54, 18); addAndMakeVisible (voicesS);
         voicesAtt = std::make_unique<SA> (p.apvts, ID::voices, voicesS);
-        engText.setText ("Master tune shifts every layer together (double-click to reset to A=440); use a layer's Fine Tune for one odd SoundFont. Voices are pre-allocated per layer so nothing is allocated while you play (takes effect when a SoundFont is loaded or the audio device restarts). "
-                         "Standalone latency: Options (top-left of the app window) -> smallest buffer your interface handles cleanly. Mac: 64-128 samples. Windows: pick the ASIO driver for your interface, or 'Windows Audio (Exclusive Mode)'.", juce::dontSendNotification);
+        engText.setText ("SoundFonts stream from disk: only the start of each sample lives in RAM, the rest is read just ahead of playback. Sample cache is the most RAM Keys will use for that; "
+                         "if the Play tab ever shows dropouts, raise it (or lower it if the rest of your Mac is starving). Render threads spreads voices over CPU cores. "
+                         "Master tune shifts every layer (double-click resets to A=440). Standalone latency: Options -> smallest buffer your interface handles cleanly (Mac 64-128 samples; Windows: your interface's ASIO driver).", juce::dontSendNotification);
         styleLabel (engText, 11.0f, false, col::muted);
         addAndMakeVisible (engText);
 
@@ -839,7 +853,9 @@ public:
         line = leftCol.removeFromTop (26); tuneL.setBounds (line.removeFromLeft (110)); tuneS.setBounds (line);
         line = leftCol.removeFromTop (26); bendL.setBounds (line.removeFromLeft (110)); bend.setBounds (line);
         line = leftCol.removeFromTop (26); voicesL.setBounds (line.removeFromLeft (110)); voicesS.setBounds (line);
-        engText.setBounds (leftCol.removeFromTop (60));
+        line = leftCol.removeFromTop (26); cacheL.setBounds (line.removeFromLeft (110)); cacheS.setBounds (line);
+        line = leftCol.removeFromTop (26); threadsL.setBounds (line.removeFromLeft (110)); threadsS.setBounds (line);
+        engText.setBounds (leftCol.removeFromTop (84));
 
         mapH.setBounds (r.removeFromTop (22));
         mapView.setBounds (r);
@@ -850,13 +866,13 @@ public:
 
     KeysEditor& ed;
     KeysProcessor& p;
-    juce::Label zoneH, linkH, mapH, engH, padlowL, padhighL, zoneText, fwdL, outL, linkText, bendL, voicesL, tuneL, engText;
-    juce::Slider padlow, padhigh, bend, voicesS, tuneS;
+    juce::Label zoneH, linkH, mapH, engH, padlowL, padhighL, zoneText, fwdL, outL, linkText, bendL, voicesL, tuneL, cacheL, threadsL, engText;
+    juce::Slider padlow, padhigh, bend, voicesS, tuneS, cacheS, threadsS;
     juce::ToggleButton padsilent;
     juce::TextButton learnZone, test;
     juce::ComboBox fwd, out;
     juce::StringArray lastOutputs;
-    std::unique_ptr<SA> padlowAtt, padhighAtt, bendAtt, voicesAtt, tuneAtt;
+    std::unique_ptr<SA> padlowAtt, padhighAtt, bendAtt, voicesAtt, tuneAtt, cacheAtt, threadsAtt;
     std::unique_ptr<BA> padsilentAtt;
     std::unique_ptr<CA> fwdAtt;
     juce::Viewport mapView;

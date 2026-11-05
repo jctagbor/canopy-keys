@@ -8,6 +8,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <memory>
 #include <cstdint>
 #include <cstddef>
 
@@ -31,10 +32,23 @@ public:
     SoundFont (const SoundFont&) = delete;
     SoundFont& operator= (const SoundFont&) = delete;
 
-    // Load from raw bytes of an .sf2 (or .sf3 is NOT supported - plain sf2 only).
+    // Load from raw bytes of an .sf2, keeping every sample in RAM as float (reference / small fonts).
     // Builds the preset list, sets the output format and pre-allocates `maxVoices`
     // voices so the audio thread never reallocates. Call off the audio thread.
     bool load (const void* bytes, size_t numBytes, double sampleRate, int maxVoices, std::string& error);
+
+    // Load from a file path with disk streaming: only the header and the first `preloadFrames`
+    // of every sample are read now; the rest streams from disk while playing. This is the
+    // normal path. Fonts on the same path share one page cache (see SampleStore).
+    bool loadStreaming (const std::string& path, double sampleRate, int maxVoices, std::string& error, uint32_t preloadFrames = 32768);
+    bool isStreaming() const { return store != nullptr; }
+    class SampleStore* sampleStore() const { return store.get(); }
+    // Audio thread, once per block before render(): asks the disk thread for the pages each
+    // playing voice will need over the next `lookaheadSeconds`.
+    void prefetch (float lookaheadSeconds = 0.75f);
+    // Sample reads that found no page in RAM (audible dropouts). Cumulative.
+    unsigned missCount() const;
+    size_t resident() const;   // bytes this font's store holds in RAM right now
 
     bool isLoaded() const { return font != nullptr; }
     const std::vector<PresetInfo>& presets() const { return presetList; }
@@ -63,10 +77,15 @@ public:
     void setTuning (float semitones);
     void controlChange (int cc, int value);
     void render (float* interleavedStereo, int numFrames, bool mix);
+    // Renders only voices with index % stride == first; safe to call from several threads at once
+    // with distinct `first` values and distinct buffers (see RenderPool).
+    void renderSubset (float* interleavedStereo, int numFrames, bool mix, int first, int stride);
     int  activeVoices() const;
 
 private:
+    bool finishLoad (double sampleRate, int maxVoices, std::string& error);
     tsf* font = nullptr;
+    std::shared_ptr<class SampleStore> store;
     std::vector<PresetInfo> presetList;
     std::string sourcePath;
     size_t sampleMemory = 0;

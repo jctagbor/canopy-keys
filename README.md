@@ -49,8 +49,10 @@ Standalone: click **Options** (top-left) to choose your audio interface, buffer 
 | **Setlist** | Save the entire rack — every file, preset, range and level — as a named item. Step with arrows, a footswitch, or `[` `]`. Save/load as a file. |
 | **MIDI learn** | Any pedal or knob → Next / Previous / Panic / Notes off / Master volume / Toggle any layer |
 | **Latency** | Voices are pre-allocated, loading happens on a background thread, and the audio thread never takes a lock or allocates memory. Your buffer size *is* your latency. |
+| **Disk streaming** | SoundFonts are not loaded into RAM. Only the first ~0.7 s of every sample is kept in memory; the rest streams from your SSD just ahead of playback, like Kontakt or Keyscape. A 1.8 GB piano uses about 120 MB. The *Sample cache* setting caps the total; the Play tab shows what's in use and whether anything ever dropped out. |
+| **Multi-core** | Voices are rendered across several CPU cores (*Render threads* in MIDI & Link → Engine) |
 | **Canopy Link** | Works with Canopy Pads — see below |
-| **Big fonts** | Loads happen in the background with a progress note on the layer; a 1 GB piano takes a few seconds and the rack keeps playing while it loads |
+| **Big fonts** | A 1 GB piano loads in well under a second; the same file on two layers (or two plugin instances) shares one cache |
 
 <p align="center"><img src="docs/media/layers-tab.png" width="700"></p>
 
@@ -83,8 +85,10 @@ n-Track Studio Suite+ is a full DAW with a multilayer sampler, 400+ sample instr
 
 ## Technical
 
-- JUCE 8 · C++17 · CMake. Synthesis via [TinySoundFont](https://github.com/schellingb/TinySoundFont) (MIT), vendored in `Source/Engine/tsf.h`. Samples are kept in RAM as 32-bit float (a 100 MB `.sf2` uses ~200 MB). `.sf2` only — compressed `.sf3` must be converted first (Polyphone does it).
+- JUCE 8 · C++17 · CMake. Synthesis via [TinySoundFont](https://github.com/schellingb/TinySoundFont) (MIT), vendored in `Source/Engine/tsf.h` with Canopy patches (marked `CANOPY`) for page-based sample reads, voice-subset rendering and oldest-voice stealing. `.sf2` only — compressed `.sf3` must be converted first (Polyphone does it).
+- `Source/Engine/SampleStore` is the disk streamer: 16 K-frame pages of 16-bit audio, a lock-free request queue from the audio thread to one disk thread per file, pinned sample heads, LRU eviction against a global budget, and a grace period before freed pages are released. `RenderPool` splits every layer's voices across worker threads at real-time priority.
 - The engine (`Source/Engine`) has no JUCE dependency and a headless test: `g++ -O2 -std=c++17 Source/Engine/EngineTest.cpp Source/Engine/SoundFont.cpp Source/Engine/LayerRack.cpp -o engine_test && ./engine_test some.sf2`.
+- The streaming engine has its own: `cmake --build build --target canopy_stream_test`, then `canopy_stream_test small.sf2 bigpiano.sf2 [more.sf2 ...]` — it proves streamed output is sample-identical to an all-in-RAM render, plays a 20 s torture run and a 30 s four-layer "concert" under real-time pacing and fails on any cache miss or late block.
 - The plugin logic has one too: `cmake --build build --target canopy_test`, then run it with an `.sf2`.
 - Installers: `packaging/make-mac-installer.sh 1.0.0` (DMG with a .pkg) and `packaging/windows-installer.iss` (Inno Setup).
 

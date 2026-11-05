@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CanopyKeys VERSION 1.0.1 LANGUAGES C CXX)
+project(CanopyKeys VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,7 +62,10 @@ juce_generate_juce_header(CanopyKeys)
 
 set(CANOPY_ENGINE_SOURCES
     Source/Engine/SoundFont.cpp
+    Source/Engine/SampleStore.cpp
+    Source/Engine/RenderPool.cpp
     Source/Engine/LayerRack.cpp)
+find_package(Threads REQUIRED)
 
 target_sources(CanopyKeys PRIVATE
     ${CANOPY_ENGINE_SOURCES}
@@ -91,6 +94,7 @@ target_compile_definitions(CanopyKeys PUBLIC ${CANOPY_DEFS})
 
 target_link_libraries(CanopyKeys
     PRIVATE
+        Threads::Threads
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -100,7 +104,12 @@ target_link_libraries(CanopyKeys
 
 # Headless engine test (no JUCE): loads an .sf2, plays through the rack, checks the output.
 add_executable(canopy_engine_test Source/Engine/EngineTest.cpp ${CANOPY_ENGINE_SOURCES})
+target_link_libraries(canopy_engine_test PRIVATE Threads::Threads)
 set_target_properties(canopy_engine_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+# Disk-streaming test: identity vs RAM engine, zero misses under real-time pacing, memory budget, multi-core.
+add_executable(canopy_stream_test Source/Engine/StreamTest.cpp ${CANOPY_ENGINE_SOURCES})
+target_link_libraries(canopy_stream_test PRIVATE Threads::Threads)
+set_target_properties(canopy_stream_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 # Headless processor test: exercises the plugin logic (loading, setlist, MIDI learn, state) without a host.
 juce_add_console_app(canopy_test PRODUCT_NAME "canopy_test")

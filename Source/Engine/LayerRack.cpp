@@ -2,6 +2,7 @@
 // Copyright (c) 2026 John Carl Tagbor (Tagbor Audio). MIT License.
 
 #include "LayerRack.h"
+#include "SampleStore.h"
 #include <cmath>
 #include <cstring>
 
@@ -75,6 +76,7 @@ void LayerRack::prepare (double sr, int maxBlockSize, int voicesPerLayer)
         maxBlock = maxBlockSize < 64 ? 64 : maxBlockSize;
         scratch = new float[(size_t) maxBlock * 2];
     }
+    pool.prepare (maxBlock);
     for (int i = 0; i < kMaxLayers; ++i)
     {
         if (auto* sf = current[(size_t) i].load())
@@ -100,6 +102,7 @@ void LayerRack::installPending()
         flag.store (false, std::memory_order_release);
         played[(size_t) i].fill (-1);
         sustainDown[(size_t) i] = false;
+        lastMisses[(size_t) i] = 0;
         if (incoming != nullptr)
         {
             // The font was prepared on the loader thread with whatever rate the processor knew then;
@@ -224,9 +227,16 @@ void LayerRack::render (float* left, float* right, int numFrames, const MidiEven
     if (scratch == nullptr || numFrames <= 0) return;
     if (numFrames > maxBlock) numFrames = maxBlock;
 
-    // Push the latest settings to each font (cheap when nothing changed).
+    // Push the latest settings to each font (cheap when nothing changed), and queue the disk
+    // pages each playing voice will need next.
     for (int i = 0; i < kMaxLayers; ++i)
-        if (auto* sf = current[(size_t) i].load (std::memory_order_acquire)) applySettings (i, *sf);
+        if (auto* sf = current[(size_t) i].load (std::memory_order_acquire))
+        {
+            applySettings (i, *sf);
+            sf->prefetch();
+            const unsigned m = sf->missCount();
+            if (m != lastMisses[(size_t) i]) { SampleStore::addMisses (m - lastMisses[(size_t) i]); lastMisses[(size_t) i] = m; }
+        }
 
     // Sample-accurate: render the slice before each event, then apply the event.
     int pos = 0, ev = 0;
@@ -239,16 +249,17 @@ void LayerRack::render (float* left, float* right, int numFrames, const MidiEven
         const int len = next - pos;
         if (len > 0)
         {
-            bool mixed = false;
+            SoundFont* fonts[kMaxLayers];
+            int numFonts = 0;
             for (int i = 0; i < kMaxLayers; ++i)
             {
                 auto* sf = current[(size_t) i].load (std::memory_order_acquire);
-                if (sf == nullptr || ! sf->isLoaded()) continue;
-                sf->render (scratch, len, mixed);
-                mixed = true;
+                if (sf != nullptr && sf->isLoaded()) fonts[numFonts++] = sf;
             }
+            const bool mixed = numFonts > 0;
             if (mixed)
             {
+                pool.render (fonts, numFonts, scratch, len);
                 const float g = rack.master;
                 for (int n = 0; n < len; ++n)
                 {

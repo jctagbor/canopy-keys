@@ -17,7 +17,7 @@ namespace ID
 {
     static const juce::String master = "master", revmix = "revmix", revsize = "revsize", chomix = "chomix",
         padlow = "padlow", padhigh = "padhigh", padsilent = "padsilent", linkfwd = "linkfwd",
-        bend = "bend", voices = "voices", tune = "tune";
+        bend = "bend", voices = "voices", tune = "tune", cache = "cache", threads = "threads";
     static const char* const layerNames[] = { "level", "pan", "transpose", "tune", "lokey", "hikey", "lovel", "hivel",
                                               "chan", "mute", "solo", "velcurve", "sustain", "pbend" };
     inline juce::String layer (int index, const char* name) { return "l" + juce::String (index + 1) + "_" + name; }
@@ -90,6 +90,11 @@ public:
     juce::File lastSoundFontFolder() const;
     void setLastSoundFontFolder (const juce::File&);
 
+    // ---- Streaming stats (any thread)
+    static size_t streamingResidentBytes();
+    static size_t streamingBudgetBytes();
+    static unsigned streamingMisses();
+
     // ---- Display state
     std::atomic<int>   activeVoices { 0 };
     std::atomic<float> outputPeak { 0.0f };
@@ -154,6 +159,8 @@ private:
     void applyItem (const juce::ValueTree& item);
     void setParamNormalised (const juce::String& id, float normalised);
     void restoreLayersFromState();
+    void applyEngineSettings();
+    int appliedCacheMB = -1;
     juce::ValueTree layerNode (int index, bool create);
     void queueLinkMessage (const juce::MidiMessage& m);
     void flushLinkMessages (juce::MidiBuffer& hostOut);

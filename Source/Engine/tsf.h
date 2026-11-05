@@ -84,7 +84,20 @@ struct tsf_stream
 
 	// Function pointer will be called to skip ahead over 'count' bytes (returns 1 on success, 0 on error)
 	int (*skip)(void* data, unsigned int count);
+
+	// CANOPY: optional. Returns the current byte position (used by streaming mode to remember where sample data lives).
+	unsigned long long (*tell)(void* data);
 };
+
+// CANOPY streaming mode: when a tsf is loaded with tsf_load_streaming(), sample data is NOT read into memory.
+// Instead fontSampleOffsetBytes/fontSampleCount record where it is in the file, and the renderer fetches
+// 16-bit sample pages through tsf_canopy_resolve_page(), implemented by the host application.
+#define TSF_CANOPY_PAGE_SHIFT 14
+#define TSF_CANOPY_PAGE_FRAMES (1u << TSF_CANOPY_PAGE_SHIFT)
+#define TSF_CANOPY_PAGE_MASK (TSF_CANOPY_PAGE_FRAMES - 1u)
+// Must return a buffer of TSF_CANOPY_PAGE_FRAMES + 1 shorts (one guard frame) or NULL when the page is not resident.
+const short* tsf_canopy_resolve_page(void* provider, unsigned int pageIndex);
+TSFDEF tsf* tsf_load_streaming(struct tsf_stream* stream, void* provider);
 
 // Generic SoundFont loading method using the stream structure above
 TSFDEF tsf* tsf_load(struct tsf_stream* stream);
@@ -194,6 +207,7 @@ TSFDEF int tsf_active_voice_count(tsf* f);
 //   flag_mixing: if 0 clear the buffer first, otherwise mix into existing data
 TSFDEF void tsf_render_short(tsf* f, short* buffer, int samples, int flag_mixing CPP_DEFAULT0);
 TSFDEF void tsf_render_float(tsf* f, float* buffer, int samples, int flag_mixing CPP_DEFAULT0);
+TSFDEF void tsf_render_float_subset(tsf* f, float* buffer, int samples, int flag_mixing, int first, int stride);
 
 // Higher level channel based functions, set up channel parameters
 //   channel: channel number
@@ -343,6 +357,12 @@ struct tsf
 	float outSampleRate;
 	float globalGainDB;
 	int* refCount;
+
+	// CANOPY streaming
+	void* sampleProvider;                     // non-NULL = streaming mode
+	unsigned long long fontSampleOffsetBytes; // byte offset of the first sample frame in the file
+	unsigned int fontSampleCount;             // total frames in the sample pool
+	unsigned int canopyMisses;                // sample reads that hit a non-resident page (diagnostic)
 };
 
 #ifndef TSF_NO_STDIO
@@ -1217,10 +1237,26 @@ static void tsf_voice_calcpitchratio(struct tsf_voice* v, float pitchShift, floa
 	v->pitchOutputFactor = v->region->sample_rate / (tsf_timecents2Secsd(v->region->pitch_keycenter * 100.0) * outSampleRate);
 }
 
+// CANOPY: streaming sample fetch with a one-page cache per render call. Pages carry one guard frame so pos+1 never
+// crosses a page. A non-resident page yields silence for those frames and bumps canopyMisses; the position keeps
+// advancing so the voice stays in time instead of stalling.
+#define TSF_CANOPY_FETCH(pos, nextPos, alpha, val) do { \
+	unsigned int cpi_ = (pos) >> TSF_CANOPY_PAGE_SHIFT; \
+	if (cpi_ != canopyPageIdx) { canopyPage = tsf_canopy_resolve_page(f->sampleProvider, cpi_); canopyPageIdx = cpi_; } \
+	if (!canopyPage) { (val) = 0.0f; canopyMissed = 1; } \
+	else { \
+		float s0_ = canopyPage[(pos) & TSF_CANOPY_PAGE_MASK] * (1.0f / 32767.0f), s1_; \
+		if ((nextPos) == (pos) + 1) s1_ = canopyPage[((pos) & TSF_CANOPY_PAGE_MASK) + 1] * (1.0f / 32767.0f); \
+		else { unsigned int cpj_ = (nextPos) >> TSF_CANOPY_PAGE_SHIFT; const short* pg2_ = (cpj_ == canopyPageIdx ? canopyPage : tsf_canopy_resolve_page(f->sampleProvider, cpj_)); \
+		       s1_ = pg2_ ? pg2_[(nextPos) & TSF_CANOPY_PAGE_MASK] * (1.0f / 32767.0f) : s0_; } \
+		(val) = s0_ * (1.0f - (alpha)) + s1_ * (alpha); \
+	} } while (0)
+
 static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, int numSamples)
 {
 	struct tsf_region* region = v->region;
 	float* input = f->fontSamples;
+	const short* canopyPage = TSF_NULL; unsigned int canopyPageIdx = 0xFFFFFFFFu; int canopyMissed = 0;
 	float* outL = outputBuffer;
 	float* outR = (f->outputmode == TSF_STEREO_UNWEAVED ? outL + numSamples : TSF_NULL);
 
@@ -1292,7 +1328,9 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition, nextPos = (pos >= tmpLoopEnd && isLooping ? tmpLoopStart : pos + 1);
 
 					// Simple linear interpolation.
-					float alpha = (float)(tmpSourceSamplePosition - pos), val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
+					float alpha = (float)(tmpSourceSamplePosition - pos), val;
+					if (input) val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
+					else TSF_CANOPY_FETCH(pos, nextPos, alpha, val);
 
 					// Low-pass filter.
 					if (tmpLowpass.active) val = tsf_voice_lowpass_process(&tmpLowpass, val);
@@ -1313,7 +1351,9 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition, nextPos = (pos >= tmpLoopEnd && isLooping ? tmpLoopStart : pos + 1);
 
 					// Simple linear interpolation.
-					float alpha = (float)(tmpSourceSamplePosition - pos), val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
+					float alpha = (float)(tmpSourceSamplePosition - pos), val;
+					if (input) val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
+					else TSF_CANOPY_FETCH(pos, nextPos, alpha, val);
 
 					// Low-pass filter.
 					if (tmpLowpass.active) val = tsf_voice_lowpass_process(&tmpLowpass, val);
@@ -1333,7 +1373,9 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition, nextPos = (pos >= tmpLoopEnd && isLooping ? tmpLoopStart : pos + 1);
 
 					// Simple linear interpolation.
-					float alpha = (float)(tmpSourceSamplePosition - pos), val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
+					float alpha = (float)(tmpSourceSamplePosition - pos), val;
+					if (input) val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
+					else TSF_CANOPY_FETCH(pos, nextPos, alpha, val);
 
 					// Low-pass filter.
 					if (tmpLowpass.active) val = tsf_voice_lowpass_process(&tmpLowpass, val);
@@ -1354,8 +1396,29 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 		}
 	}
 
+	if (canopyMissed)
+	{
+		#if defined(__GNUC__) || defined(__clang__)
+		__atomic_fetch_add(&f->canopyMisses, 1u, __ATOMIC_RELAXED);
+		#else
+		f->canopyMisses++;
+		#endif
+	}
 	v->sourceSamplePosition = tmpSourceSamplePosition;
 	if (tmpLowpass.active || dynamicLowpass) v->lowpass = tmpLowpass;
+}
+
+static void* tsf_canopy_streaming_provider = TSF_NULL;
+static unsigned long long tsf_canopy_streaming_offset = 0;
+
+TSFDEF tsf* tsf_load_streaming(struct tsf_stream* stream, void* provider)
+{
+	tsf* res;
+	tsf_canopy_streaming_provider = provider;
+	tsf_canopy_streaming_offset = 0;
+	res = tsf_load(stream);
+	tsf_canopy_streaming_provider = TSF_NULL;
+	return res;
 }
 
 TSFDEF tsf* tsf_load(struct tsf_stream* stream)
@@ -1408,7 +1471,13 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 		{
 			while (tsf_riffchunk_read(&chunkList, &chunk, stream))
 			{
-				if ((TSF_FourCCEquals(chunk.id, "smpl")
+				if (tsf_canopy_streaming_provider && TSF_FourCCEquals(chunk.id, "smpl") && !smplCount && chunk.size >= sizeof(short) && stream->tell)
+				{
+					tsf_canopy_streaming_offset = stream->tell(stream->data);
+					smplCount = chunk.size / (unsigned int)sizeof(short);
+					stream->skip(stream->data, chunk.size);
+				}
+				else if ((TSF_FourCCEquals(chunk.id, "smpl")
 						#ifdef STB_VORBIS_INCLUDE_STB_VORBIS_H
 						|| TSF_FourCCEquals(chunk.id, "smpo")
 						#endif
@@ -1425,20 +1494,26 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 	{
 		//if (e) *e = TSF_INVALID_INCOMPLETE;
 	}
-	else if (!rawBuffer && !floatBuffer)
+	else if (!rawBuffer && !floatBuffer && !(tsf_canopy_streaming_provider && smplCount))
 	{
 		//if (e) *e = TSF_INVALID_NOSAMPLEDATA;
 	}
 	else
 	{
 		#ifdef STB_VORBIS_INCLUDE_STB_VORBIS_H
-		if (!floatBuffer && !tsf_decode_sf3_samples(rawBuffer, &floatBuffer, &smplCount, &hydra)) goto out_of_memory;
+		if (!floatBuffer && !tsf_canopy_streaming_provider && !tsf_decode_sf3_samples(rawBuffer, &floatBuffer, &smplCount, &hydra)) goto out_of_memory;
 		#endif
 		res = (tsf*)TSF_MALLOC(sizeof(tsf));
 		if (res) TSF_MEMSET(res, 0, sizeof(tsf));
 		if (!res || !tsf_load_presets(res, &hydra, smplCount)) goto out_of_memory;
 		res->outSampleRate = 44100.0f;
 		res->fontSamples = floatBuffer;
+		res->fontSampleCount = smplCount;
+		if (tsf_canopy_streaming_provider)
+		{
+			res->sampleProvider = tsf_canopy_streaming_provider;
+			res->fontSampleOffsetBytes = tsf_canopy_streaming_offset;
+		}
 		floatBuffer = TSF_NULL; // don't free below
 	}
 	if (0)
@@ -1595,7 +1670,13 @@ TSFDEF int tsf_note_on(tsf* f, int preset_index, int key, float vel)
 					}
 				}
 				if (!voice)
-					continue;
+				{
+					// CANOPY: nothing in release - steal the oldest voice rather than dropping the new note.
+					unsigned int oldest = 0xFFFFFFFFu;
+					for (v = f->voices; v != vEnd; v++)
+						if (v->playingPreset != -1 && v->playIndex < oldest) { oldest = v->playIndex; voice = v; }
+					if (!voice) continue;
+				}
 				tsf_voice_kill(voice);
 			}
 			else
@@ -1741,6 +1822,18 @@ TSFDEF void tsf_render_float(tsf* f, float* buffer, int samples, int flag_mixing
 	if (!flag_mixing) TSF_MEMSET(buffer, 0, (f->outputmode == TSF_MONO ? 1 : 2) * sizeof(float) * samples);
 	for (; v != vEnd; v++)
 		if (v->playingPreset != -1)
+			tsf_voice_render(f, v, buffer, samples);
+}
+
+// CANOPY: render only voices whose index % stride == first. Voices are independent, so several threads
+// may call this at once on the same tsf with different `first` values and their own buffers.
+TSFDEF void tsf_render_float_subset(tsf* f, float* buffer, int samples, int flag_mixing, int first, int stride)
+{
+	struct tsf_voice *v = f->voices, *vEnd = v + f->voiceNum;
+	int i = 0;
+	if (!flag_mixing) TSF_MEMSET(buffer, 0, (f->outputmode == TSF_MONO ? 1 : 2) * sizeof(float) * samples);
+	for (; v != vEnd; v++, i++)
+		if (v->playingPreset != -1 && (i % stride) == first)
 			tsf_voice_render(f, v, buffer, samples);
 }
 

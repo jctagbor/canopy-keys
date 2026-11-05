@@ -3,6 +3,8 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Engine/SampleStore.h"
+#include <thread>
 
 namespace canopy
 {
@@ -29,6 +31,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout KeysProcessor::createLayout(
     L.add (std::make_unique<C> (juce::ParameterID { ID::linkfwd, 1 }, "Canopy Link forward", juce::StringArray { "Off", "Pads zone only", "Everything" }, 1));
     L.add (std::make_unique<I> (juce::ParameterID { ID::bend, 1 }, "Pitch bend range", 0, 24, 2));
     L.add (std::make_unique<I> (juce::ParameterID { ID::voices, 1 }, "Voices per layer", 32, 512, 128));
+    {
+        const int ramMB = (int) juce::SystemStats::getMemorySizeInMegabytes();
+        const int defCache = juce::jlimit (512, 4096, ramMB > 0 ? ramMB / 4 : 1024);
+        L.add (std::make_unique<I> (juce::ParameterID { ID::cache, 1 }, "Sample cache (MB)", 256, 16384, defCache));
+        const int hw = (int) std::thread::hardware_concurrency();
+        const int defThreads = juce::jlimit (1, 4, hw > 0 ? hw / 2 : 2);
+        L.add (std::make_unique<I> (juce::ParameterID { ID::threads, 1 }, "Render threads", 1, 8, defThreads));
+    }
     L.add (std::make_unique<P> (juce::ParameterID { ID::tune, 1 }, "Master tune", juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f,
                                 juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return juce::String ((int) v) + " ct  (A=" + juce::String (440.0 * std::pow (2.0, v / 1200.0), 1) + ")"; })));
 
@@ -92,6 +102,7 @@ void KeysProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     blockSize = samplesPerBlock;
     voicesAtPrepare = (int) paramValue (ID::voices);
     rack.prepare (sr, samplesPerBlock, voicesAtPrepare);
+    applyEngineSettings();
 
     juce::dsp::ProcessSpec spec { sr, (juce::uint32) juce::jmax (1, samplesPerBlock), 2 };
     reverb.prepare (spec);
@@ -371,8 +382,17 @@ void KeysProcessor::handleAsyncUpdate()
     stateChanged.sendChangeMessage();
 }
 
+void KeysProcessor::applyEngineSettings()
+{
+    const int cacheMB = (int) paramValue (ID::cache);
+    const int threads = (int) paramValue (ID::threads);
+    if (cacheMB != appliedCacheMB) { SampleStore::setGlobalBudgetBytes ((size_t) cacheMB * 1048576); appliedCacheMB = cacheMB; }
+    if (threads != rack.renderThreads()) rack.setRenderThreads (threads);
+}
+
 void KeysProcessor::timerCallback()
 {
+    applyEngineSettings();
     // Delete fonts the audio thread has retired, then retry anything that was waiting for that.
     bool changed = false;
     for (int i = 0; i < kLayers; ++i)
@@ -409,6 +429,10 @@ void KeysProcessor::setParamPlain (const juce::String& id, float plain)
     if (auto* p = apvts.getParameter (id)) setParamNormalised (id, p->convertTo0to1 (plain));
 }
 
+size_t KeysProcessor::streamingResidentBytes() { return SampleStore::globalResidentBytes(); }
+size_t KeysProcessor::streamingBudgetBytes()   { return SampleStore::globalBudgetBytes(); }
+unsigned KeysProcessor::streamingMisses()      { return SampleStore::globalMisses(); }
+
 void KeysProcessor::uiPanic() { rack.panic(); }
 void KeysProcessor::uiAllNotesOff() { rack.allNotesOff(); }
 
@@ -437,16 +461,15 @@ struct KeysProcessor::LoadJob : public juce::ThreadPoolJob
     JobStatus runJob() override
     {
         LoadResult r { layer, nullptr, {}, 0, f.getFullPathName() };
-        juce::MemoryBlock bytes;
         if (! f.existsAsFile()) r.error = "File not found";
-        else if (! f.loadFileAsData (bytes)) r.error = "Could not read file";
         else
         {
+            // Streams from disk: reads the header and pins the first ~0.7 s of every sample; the rest is
+            // fetched by the SampleStore's disk thread while playing.
             auto* sf = new SoundFont();
             std::string err;
-            if (sf->load (bytes.getData(), bytes.getSize(), sr, maxVoices, err))
+            if (sf->loadStreaming (f.getFullPathName().toStdString(), sr, maxVoices, err))
             {
-                sf->setPath (f.getFullPathName().toStdString());
                 int idx = wantBank >= 0 ? sf->findPreset (wantBank, wantProgram) : -1;
                 if (idx < 0) idx = 0;
                 sf->selectPreset (idx);
@@ -455,7 +478,6 @@ struct KeysProcessor::LoadJob : public juce::ThreadPoolJob
             }
             else { r.error = err; delete sf; }
         }
-        bytes.reset();
         {
             const juce::ScopedLock sl (owner.resultLock);
             owner.results.push_back (r);
