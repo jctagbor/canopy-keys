@@ -152,6 +152,29 @@ int main (int argc, char** argv)
     delete rack.collectRetired (1);
     CHECK (rack.peek (1) == nullptr, "layer 1 unloaded");
 
+    // Sample-rate pinning: a font loaded for 48 kHz posted to a rack running at 44.1 kHz must be re-pinned on install.
+    {
+        LayerRack r44; r44.prepare (44100.0, block, 128);
+        SoundFont* f48 = loadFont (argv[1], 48000.0);
+        CHECK (f48->outputSampleRate() == 48000.0, "font prepared at 48 kHz");
+        r44.post (0, f48);
+        r44.installPending();
+        CHECK (r44.peek (0)->outputSampleRate() == 44100.0, "installed font re-pinned to the rack's 44.1 kHz");
+        // And the audio is sample-identical to a font loaded natively at 44.1 kHz.
+        LayerRack ref; ref.prepare (44100.0, block, 128); ref.post (0, loadFont (argv[1], 44100.0)); ref.installPending();
+        RackSettings one; one.master = 1.0f; r44.setRackSettings (one); ref.setRackSettings (one);
+        MidiEvent c4 { 0, 0x90, 60, 100 };
+        std::vector<float> aL ((size_t) block), aR ((size_t) block), bL ((size_t) block), bR ((size_t) block);
+        double diff = 0, energy = 0;
+        r44.render (aL.data(), aR.data(), block, &c4, 1); ref.render (bL.data(), bR.data(), block, &c4, 1);
+        for (int i = 0; i < 30; ++i)
+        {
+            r44.render (aL.data(), aR.data(), block, nullptr, 0); ref.render (bL.data(), bR.data(), block, nullptr, 0);
+            for (int n = 0; n < block; ++n) { diff += std::fabs (aL[(size_t) n] - bL[(size_t) n]); energy += std::fabs (bL[(size_t) n]); }
+        }
+        CHECK (energy > 1.0 && diff / energy < 1e-4, "re-pinned font renders identically to a native 44.1 kHz load");
+    }
+
     // Render-cost check: 8 layers of the same font, 32-note chord, measure CPU per block.
     LayerRack big; big.prepare (sr, block, 128);
     std::vector<SoundFont*> fonts;

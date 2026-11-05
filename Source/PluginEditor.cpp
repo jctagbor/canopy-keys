@@ -715,10 +715,13 @@ public:
         bendL.setText ("Pitch bend range", juce::dontSendNotification); styleLabel (bendL, 12.0f, true, col::muted); addAndMakeVisible (bendL);
         bend.setSliderStyle (juce::Slider::LinearHorizontal); bend.setTextBoxStyle (juce::Slider::TextBoxRight, false, 54, 18); bend.setTextValueSuffix (" st"); addAndMakeVisible (bend);
         bendAtt = std::make_unique<SA> (p.apvts, ID::bend, bend);
+        tuneL.setText ("Master tune", juce::dontSendNotification); styleLabel (tuneL, 12.0f, true, col::muted); addAndMakeVisible (tuneL);
+        tuneS.setSliderStyle (juce::Slider::LinearHorizontal); tuneS.setTextBoxStyle (juce::Slider::TextBoxRight, false, 120, 18); tuneS.setDoubleClickReturnValue (true, 0.0); addAndMakeVisible (tuneS);
+        tuneAtt = std::make_unique<SA> (p.apvts, ID::tune, tuneS);
         voicesL.setText ("Voices per layer", juce::dontSendNotification); styleLabel (voicesL, 12.0f, true, col::muted); addAndMakeVisible (voicesL);
         voicesS.setSliderStyle (juce::Slider::LinearHorizontal); voicesS.setTextBoxStyle (juce::Slider::TextBoxRight, false, 54, 18); addAndMakeVisible (voicesS);
         voicesAtt = std::make_unique<SA> (p.apvts, ID::voices, voicesS);
-        engText.setText ("Voices are pre-allocated per layer so nothing is allocated while you play (takes effect when a SoundFont is loaded or the audio device restarts). "
+        engText.setText ("Master tune shifts every layer together (double-click to reset to A=440); use a layer's Fine Tune for one odd SoundFont. Voices are pre-allocated per layer so nothing is allocated while you play (takes effect when a SoundFont is loaded or the audio device restarts). "
                          "Standalone latency: Options (top-left of the app window) -> smallest buffer your interface handles cleanly. Mac: 64-128 samples. Windows: pick the ASIO driver for your interface, or 'Windows Audio (Exclusive Mode)'.", juce::dontSendNotification);
         styleLabel (engText, 11.0f, false, col::muted);
         addAndMakeVisible (engText);
@@ -833,9 +836,10 @@ public:
         leftCol.removeFromTop (10);
 
         engH.setBounds (leftCol.removeFromTop (22));
+        line = leftCol.removeFromTop (26); tuneL.setBounds (line.removeFromLeft (110)); tuneS.setBounds (line);
         line = leftCol.removeFromTop (26); bendL.setBounds (line.removeFromLeft (110)); bend.setBounds (line);
         line = leftCol.removeFromTop (26); voicesL.setBounds (line.removeFromLeft (110)); voicesS.setBounds (line);
-        engText.setBounds (leftCol.removeFromTop (74));
+        engText.setBounds (leftCol.removeFromTop (60));
 
         mapH.setBounds (r.removeFromTop (22));
         mapView.setBounds (r);
@@ -846,13 +850,13 @@ public:
 
     KeysEditor& ed;
     KeysProcessor& p;
-    juce::Label zoneH, linkH, mapH, engH, padlowL, padhighL, zoneText, fwdL, outL, linkText, bendL, voicesL, engText;
-    juce::Slider padlow, padhigh, bend, voicesS;
+    juce::Label zoneH, linkH, mapH, engH, padlowL, padhighL, zoneText, fwdL, outL, linkText, bendL, voicesL, tuneL, engText;
+    juce::Slider padlow, padhigh, bend, voicesS, tuneS;
     juce::ToggleButton padsilent;
     juce::TextButton learnZone, test;
     juce::ComboBox fwd, out;
     juce::StringArray lastOutputs;
-    std::unique_ptr<SA> padlowAtt, padhighAtt, bendAtt, voicesAtt;
+    std::unique_ptr<SA> padlowAtt, padhighAtt, bendAtt, voicesAtt, tuneAtt;
     std::unique_ptr<BA> padsilentAtt;
     std::unique_ptr<CA> fwdAtt;
     juce::Viewport mapView;

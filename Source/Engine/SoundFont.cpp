@@ -2,6 +2,8 @@
 // Copyright (c) 2026 John Carl Tagbor (Tagbor Audio). MIT License.
 
 #include "SoundFont.h"
+#include <algorithm>
+#include <string>
 
 // tsf.h is third-party C; keep its warnings out of our build.
 #if defined(__clang__)
@@ -65,10 +67,26 @@ bool SoundFont::load (const void* bytes, size_t numBytes, double sr, int voices,
         return false;
     }
 
+    // RIFF declares its own length; a shorter file was cut off while downloading or copying.
+    const size_t declared = (size_t) ((unsigned char) p[4] | ((unsigned char) p[5] << 8) | ((unsigned char) p[6] << 16) | ((size_t) (unsigned char) p[7] << 24)) + 8;
+    if (declared > numBytes + 1)
+    {
+        error = "File is incomplete: it should be " + std::to_string (declared / 1048576) + " MB but is only "
+              + std::to_string (numBytes / 1048576) + " MB. The download or copy was cut off - get the file again.";
+        return false;
+    }
+    // Compressed SoundFonts (.sf3 / ifil major 3, Ogg Vorbis samples) are not supported by this engine.
+    const size_t ifil = std::string (p, std::min<size_t> (numBytes, 256)).find ("ifil");
+    if (ifil != std::string::npos && ifil + 10 <= numBytes && (unsigned char) p[ifil + 8] >= 3)
+    {
+        error = "This is a compressed SoundFont (version 3 / .sf3). Convert it to .sf2 with Polyphone and load that.";
+        return false;
+    }
+
     font = tsf_load_memory (bytes, (int) numBytes);
     if (font == nullptr)
     {
-        error = "Could not read this SoundFont (compressed .sf3 files are not supported - convert to .sf2)";
+        error = "Could not read this SoundFont - the file may be damaged.";
         return false;
     }
 

@@ -17,7 +17,7 @@ namespace ID
 {
     static const juce::String master = "master", revmix = "revmix", revsize = "revsize", chomix = "chomix",
         padlow = "padlow", padhigh = "padhigh", padsilent = "padsilent", linkfwd = "linkfwd",
-        bend = "bend", voices = "voices";
+        bend = "bend", voices = "voices", tune = "tune";
     static const char* const layerNames[] = { "level", "pan", "transpose", "tune", "lokey", "hikey", "lovel", "hivel",
                                               "chan", "mute", "solo", "velcurve", "sustain", "pbend" };
     inline juce::String layer (int index, const char* name) { return "l" + juce::String (index + 1) + "_" + name; }
@@ -205,7 +205,7 @@ private:
     // Cached raw parameter pointers so the audio thread never does string lookups.
     enum LP { lpLevel = 0, lpPan, lpTranspose, lpTune, lpLoKey, lpHiKey, lpLoVel, lpHiVel, lpChan, lpMute, lpSolo, lpVelCurve, lpSustain, lpPBend, lpCount };
     std::array<std::array<std::atomic<float>*, lpCount>, kLayers> lp {};
-    std::atomic<float>* gp[10] = {};   // master, revmix, revsize, chomix, padlow, padhigh, padsilent, linkfwd, bend, voices
+    std::atomic<float>* gp[11] = {};   // master, revmix, revsize, chomix, padlow, padhigh, padsilent, linkfwd, bend, voices, tune
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KeysProcessor)
 };

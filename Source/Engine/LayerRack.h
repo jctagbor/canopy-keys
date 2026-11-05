@@ -52,6 +52,7 @@ struct RackSettings
     bool  padSilent = true;            // notes in the zone are not played by the layers
     float master = 0.8f;               // 0..1 linear
     float bendRange = 2.0f;            // semitones
+    float masterTuneCents = 0.0f;      // global fine tune, -100..100 (A=440 at 0)
 };
 
 class LayerRack
@@ -88,6 +89,7 @@ public:
     void panic();            // immediate silence on all layers
     void allNotesOff();      // gentle (releases)
     int  activeVoices() const;
+    double currentSampleRate() const { return sampleRate; }
     bool isInPadZone (int note) const { return note >= rack.padLow && note <= rack.padHigh; }
     // Keys currently held per layer (for a UI keyboard display): bit i = note i.
     bool isNoteHeld (int index, int note) const { return played[(size_t) index][(size_t) note] >= 0; }

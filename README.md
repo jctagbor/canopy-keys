@@ -45,6 +45,7 @@ Standalone: click **Options** (top-left) to choose your audio interface, buffer 
 | **Velocity curve** | Softer or harder response per layer, so a sampled piano feels right on *your* keyboard |
 | **Sustain & bend** | Sustain pedal and pitch bend per layer (turn them off for a pad or organ layer), bend range 0–24 |
 | **Effects** | Reverb (size + mix) and chorus on the master bus |
+| **Tuning** | Master tune ±100 cents for the whole rack (A=440 reference shown), fine tune per layer |
 | **Setlist** | Save the entire rack — every file, preset, range and level — as a named item. Step with arrows, a footswitch, or `[` `]`. Save/load as a file. |
 | **MIDI learn** | Any pedal or knob → Next / Previous / Panic / Notes off / Master volume / Toggle any layer |
 | **Latency** | Voices are pre-allocated, loading happens on a background thread, and the audio thread never takes a lock or allocates memory. Your buffer size *is* your latency. |

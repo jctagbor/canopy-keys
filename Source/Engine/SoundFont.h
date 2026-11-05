@@ -43,6 +43,7 @@ public:
     const std::string& path() const { return sourcePath; }
     void setPath (const std::string& p) { sourcePath = p; }
     size_t sampleBytes() const { return sampleMemory; }
+    double outputSampleRate() const { return sampleRate; }
 
     // ----- real-time safe from here on (audio thread) -----
     void setSampleRate (double sr);           // only when not rendering (prepareToPlay)

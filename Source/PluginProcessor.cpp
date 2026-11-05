@@ -29,6 +29,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout KeysProcessor::createLayout(
     L.add (std::make_unique<C> (juce::ParameterID { ID::linkfwd, 1 }, "Canopy Link forward", juce::StringArray { "Off", "Pads zone only", "Everything" }, 1));
     L.add (std::make_unique<I> (juce::ParameterID { ID::bend, 1 }, "Pitch bend range", 0, 24, 2));
     L.add (std::make_unique<I> (juce::ParameterID { ID::voices, 1 }, "Voices per layer", 32, 512, 128));
+    L.add (std::make_unique<P> (juce::ParameterID { ID::tune, 1 }, "Master tune", juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f,
+                                juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return juce::String ((int) v) + " ct  (A=" + juce::String (440.0 * std::pow (2.0, v / 1200.0), 1) + ")"; })));
 
     for (int i = 0; i < kLayers; ++i)
     {
@@ -62,8 +64,8 @@ KeysProcessor::KeysProcessor()
         lastRequestedPreset[(size_t) i] = -1;
         for (int k = 0; k < lpCount; ++k) lp[(size_t) i][(size_t) k] = apvts.getRawParameterValue (ID::layer (i, ID::layerNames[k]));
     }
-    const juce::String globals[10] = { ID::master, ID::revmix, ID::revsize, ID::chomix, ID::padlow, ID::padhigh, ID::padsilent, ID::linkfwd, ID::bend, ID::voices };
-    for (int k = 0; k < 10; ++k) gp[k] = apvts.getRawParameterValue (globals[k]);
+    const juce::String globals[11] = { ID::master, ID::revmix, ID::revsize, ID::chomix, ID::padlow, ID::padhigh, ID::padsilent, ID::linkfwd, ID::bend, ID::voices, ID::tune };
+    for (int k = 0; k < 11; ++k) gp[k] = apvts.getRawParameterValue (globals[k]);
     events.reserve (2048);
     getSetlist();
     apvts.state.getOrCreateChildWithName ("midimap", nullptr);
@@ -148,6 +150,7 @@ void KeysProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     rs.padSilent = gp[6]->load() > 0.5f;
     rs.master = gp[0]->load();
     rs.bendRange = gp[8]->load();
+    rs.masterTuneCents = gp[10]->load();
     rack.setRackSettings (rs);
 
     // Merge the on-screen keyboard into the incoming MIDI.
@@ -680,7 +683,7 @@ juce::String KeysProcessor::describeMapping (MidiAction a) const
 }
 
 // ---------------------------------------------------------------- setlist
-static const char* const kGlobalItemParams[] = { "master", "revmix", "revsize", "chomix" };
+static const char* const kGlobalItemParams[] = { "master", "revmix", "revsize", "chomix", "tune" };
 
 void KeysProcessor::addItemFromCurrent (const juce::String& name)
 {

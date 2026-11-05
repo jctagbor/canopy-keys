@@ -102,6 +102,10 @@ void LayerRack::installPending()
         sustainDown[(size_t) i] = false;
         if (incoming != nullptr)
         {
+            // The font was prepared on the loader thread with whatever rate the processor knew then;
+            // the device may have started (or changed rate) since. Pin it to the live rate now.
+            incoming->setSampleRate (sampleRate);
+            incoming->setMaxVoices (maxVoices);
             // Force a full settings refresh on the new font.
             applied[(size_t) i].level = -1.0f;
             applied[(size_t) i].pan = -99.0f;
@@ -134,7 +138,8 @@ void LayerRack::applySettings (int index, SoundFont& sf)
     auto& a = applied[(size_t) index];
     if (a.level != s.level)         { sf.setVolume (s.level); a.level = s.level; }
     if (a.pan != s.pan)             { sf.setPan (s.pan); a.pan = s.pan; }
-    if (a.tuneCents != s.tuneCents) { sf.setTuning (s.tuneCents / 100.0f); a.tuneCents = s.tuneCents; }
+    const float cents = s.tuneCents + rack.masterTuneCents;
+    if (a.tuneCents != cents)       { sf.setTuning (cents / 100.0f); a.tuneCents = cents; }
 }
 
 bool LayerRack::layerListens (int index, int channel) const
