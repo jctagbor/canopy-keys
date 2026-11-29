@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CanopyKeys VERSION 1.1.0 LANGUAGES C CXX)
+project(CanopyKeys VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,9 +62,17 @@ juce_generate_juce_header(CanopyKeys)
 
 set(CANOPY_ENGINE_SOURCES
     Source/Engine/SoundFont.cpp
+    Source/Engine/Sf3Decompress.cpp
+    Source/Engine/stb_vorbis.c
     Source/Engine/SampleStore.cpp
     Source/Engine/RenderPool.cpp
     Source/Engine/LayerRack.cpp)
+# stb_vorbis (public domain Ogg Vorbis decoder, for .sf3): third-party C, built without warnings.
+if(MSVC)
+    set_source_files_properties(Source/Engine/stb_vorbis.c PROPERTIES COMPILE_OPTIONS "/W0" COMPILE_DEFINITIONS "STB_VORBIS_NO_PUSHDATA_API")
+else()
+    set_source_files_properties(Source/Engine/stb_vorbis.c PROPERTIES COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "STB_VORBIS_NO_PUSHDATA_API")
+endif()
 find_package(Threads REQUIRED)
 
 target_sources(CanopyKeys PRIVATE
@@ -110,6 +118,11 @@ set_target_properties(canopy_engine_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 add_executable(canopy_stream_test Source/Engine/StreamTest.cpp ${CANOPY_ENGINE_SOURCES})
 target_link_libraries(canopy_stream_test PRIVATE Threads::Threads)
 set_target_properties(canopy_stream_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+# .sf3 test: decoded samples vs the original .sf2, playback match, cache reuse, concurrency, damaged files.
+add_executable(canopy_sf3_test Source/Engine/Sf3Test.cpp ${CANOPY_ENGINE_SOURCES})
+target_link_libraries(canopy_sf3_test PRIVATE Threads::Threads)
+set_target_properties(canopy_sf3_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 # Headless processor test: exercises the plugin logic (loading, setlist, MIDI learn, state) without a host.
 juce_add_console_app(canopy_test PRODUCT_NAME "canopy_test")

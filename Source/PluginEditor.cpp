@@ -121,7 +121,7 @@ public:
         number.onClick = [this] { ed.showLayer (index); };
         addAndMakeVisible (number);
 
-        name.setTooltip ("Click to choose a SoundFont (.sf2) for this layer");
+        name.setTooltip ("Click to choose a SoundFont (.sf2 or .sf3) for this layer");
         name.onClick = [this] { ed.chooseSoundFont (index); };
         addAndMakeVisible (name);
 
@@ -232,7 +232,7 @@ public:
         title.setText ("CANOPY KEYS", juce::dontSendNotification);
         styleLabel (title, 22.0f, true, col::text);
         addAndMakeVisible (title);
-        subtitle.setText ("SoundFont rack - every layer is a .sf2 with its own range, level and sound", juce::dontSendNotification);
+        subtitle.setText ("SoundFont rack - every layer is a .sf2 / .sf3 with its own range, level and sound", juce::dontSendNotification);
         styleLabel (subtitle, 12.0f, false, col::muted);
         addAndMakeVisible (subtitle);
 
@@ -266,7 +266,7 @@ public:
             addAndMakeVisible (strips.getLast());
         }
         addAndMakeVisible (keyboard);
-        hint.setText ("Drop .sf2 files anywhere on this window. Gold keys = Canopy Pads zone (silent here, handed to Pads).", juce::dontSendNotification);
+        hint.setText ("Drop .sf2 / .sf3 files anywhere on this window. Gold keys = Canopy Pads zone (silent here, handed to Pads).", juce::dontSendNotification);
         styleLabel (hint, 11.0f, false, col::muted, juce::Justification::centred);
         addAndMakeVisible (hint);
     }
@@ -366,7 +366,7 @@ public:
         addAndMakeVisible (heading);
         styleLabel (info, 12.0f, false, col::muted);
         addAndMakeVisible (info);
-        load.setButtonText ("Load .sf2...");
+        load.setButtonText ("Load SoundFont...");
         load.onClick = [this] { ed.chooseSoundFont (current); };
         addAndMakeVisible (load);
         clear.setButtonText ("Clear");
@@ -492,7 +492,7 @@ public:
         juce::String st = p.getLayerStatus (current);
         if (sf != nullptr)
             st = juce::String (sf->numPresets()) + " presets  -  ~" + juce::String (juce::jmax (1, juce::roundToInt (sf->resident() / 1048576.0))) + " MB in RAM (streamed from disk)  -  " + juce::String (sf->path());
-        else if (st.isEmpty()) st = "Click Load .sf2 (or drop a file on the window) to put a SoundFont on this layer.";
+        else if (st.isEmpty()) st = "Click Load SoundFont (or drop a .sf2 / .sf3 on the window) to put a SoundFont on this layer.";
         info.setText (st, juce::dontSendNotification);
         if (sf != lastFont) { lastFont = sf; rebuildPresets (false); }
         else { const int cur = p.getLayerPreset (current); if (cur >= 0 && preset.getSelectedId() != cur + 1) preset.setSelectedId (cur + 1, juce::dontSendNotification); }
@@ -514,7 +514,7 @@ public:
         info.setBounds (r.removeFromTop (18));
         r.removeFromTop (6);
         auto row = r.removeFromTop (28);
-        load.setBounds (row.removeFromLeft (110)); row.removeFromLeft (6);
+        load.setBounds (row.removeFromLeft (130)); row.removeFromLeft (6);
         clear.setBounds (row.removeFromLeft (70)); row.removeFromLeft (12);
         presetFilter.setBounds (row.removeFromLeft (170)); row.removeFromLeft (6);
         preset.setBounds (row);
@@ -619,7 +619,7 @@ public:
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Import", report);
             });
         });
-        help.setText ("Each item stores the whole rack: which .sf2 is on each layer, its preset, ranges, levels and effects. "
+        help.setText ("Each item stores the whole rack: which SoundFont is on each layer, its preset, ranges, levels and effects. "
                       "Step through with the arrows, a footswitch (MIDI & Link tab), or the computer keys [ and ]. "
                       "When Canopy Keys steps, it tells Canopy Pads to step too (see MIDI & Link).", juce::dontSendNotification);
         styleLabel (help, 11.0f, false, col::muted);
@@ -956,14 +956,14 @@ bool KeysEditor::keyStateChanged (bool isKeyDown)
 
 bool KeysEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    for (const auto& f : files) if (f.endsWithIgnoreCase (".sf2")) return true;
+    for (const auto& f : files) if (f.endsWithIgnoreCase (".sf2") || f.endsWithIgnoreCase (".sf3")) return true;
     return false;
 }
 
 void KeysEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
     juce::Array<juce::File> sf2;
-    for (const auto& f : files) if (f.endsWithIgnoreCase (".sf2")) sf2.add (juce::File (f));
+    for (const auto& f : files) if (f.endsWithIgnoreCase (".sf2") || f.endsWithIgnoreCase (".sf3")) sf2.add (juce::File (f));
     if (sf2.isEmpty()) return;
     // Dropped on a rack row in the Play tab? Put the first file there.
     if (tabs.getCurrentTabIndex() == 0)
@@ -988,7 +988,7 @@ void KeysEditor::filesDropped (const juce::StringArray& files, int x, int y)
 void KeysEditor::chooseSoundFont (int layerIndex)
 {
     chooser = std::make_unique<juce::FileChooser> (layerIndex >= 0 ? "Choose a SoundFont for layer " + juce::String (layerIndex + 1) : "Add SoundFonts",
-                                                   processor.lastSoundFontFolder(), "*.sf2;*.SF2");
+                                                   processor.lastSoundFontFolder(), "*.sf2;*.SF2;*.sf3;*.SF3");
     int mode = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
     if (layerIndex < 0) mode |= juce::FileBrowserComponent::canSelectMultipleItems;
     chooser->launchAsync (mode, [this, layerIndex] (const juce::FileChooser& fc)

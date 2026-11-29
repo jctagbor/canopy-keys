@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Engine/SampleStore.h"
+#include "Engine/Sf3Decompress.h"
 #include <thread>
 
 namespace canopy
@@ -68,6 +69,16 @@ KeysProcessor::KeysProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "CanopyKeys", createLayout())
 {
+    // .sf3 files are decoded once into plain .sf2 copies kept here (see Engine/Sf3Decompress.h).
+   #if JUCE_WINDOWS
+    const auto sf3Cache = juce::File::getSpecialLocation (juce::File::windowsLocalAppData).getChildFile ("Tagbor Audio/Canopy Keys/Decompressed SF3");
+   #elif JUCE_MAC
+    const auto sf3Cache = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Caches/Canopy Keys/Decompressed SF3");
+   #else
+    const auto sf3Cache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Canopy Keys/Decompressed SF3");
+   #endif
+    setSf3CacheFolder (sf3Cache.getFullPathName().toStdString());
+
     for (int i = 0; i < kLayers; ++i)
     {
         loadState[(size_t) i].store (0);
@@ -612,7 +623,9 @@ juce::String KeysProcessor::getLayerPresetName (int index) const
 juce::String KeysProcessor::getLayerStatus (int index) const
 {
     const int s = loadState[(size_t) index].load();
-    if (s == 1) return "Loading...";
+    if (s == 1) return getLayerPath (index).endsWithIgnoreCase (".sf3")
+                     ? "Loading... (an .sf3 is decompressed once, so its first load takes longer)"
+                     : "Loading...";
     if (s == 2) return loadError[(size_t) index];
     return {};
 }

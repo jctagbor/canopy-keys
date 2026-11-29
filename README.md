@@ -30,7 +30,7 @@ Then restart your music software.
 ## Quick start
 
 1. Open **Canopy Keys** (or add it as an instrument in MainStage / your DAW).
-2. **Drop one or more `.sf2` files on the window**, or click **+ Add SoundFont**. Each file lands on its own layer.
+2. **Drop one or more `.sf2` or `.sf3` files on the window**, or click **+ Add SoundFont**. Each file lands on its own layer.
 3. Pick a preset from the drop-down on the layer (type in the search box on the **Layers** tab if the font has hundreds).
 4. Play.
 
@@ -40,7 +40,7 @@ Standalone: click **Options** (top-left) to choose your audio interface, buffer 
 
 | | |
 |---|---|
-| **8 layers** | Any `.sf2` on each, all playing at once. Load the same file twice with different presets. |
+| **8 layers** | Any `.sf2` or `.sf3` on each, all playing at once. Load the same file twice with different presets. |
 | **Splits & layers** | Per layer: key range (**Learn range from keyboard** — play the lowest and highest key), velocity range, transpose ±24, fine tune, level, pan, MIDI channel (omni or 1–16) |
 | **Velocity curve** | Softer or harder response per layer, so a sampled piano feels right on *your* keyboard |
 | **Sustain & bend** | Sustain pedal and pitch bend per layer (turn them off for a pad or organ layer), bend range 0–24 |
@@ -85,10 +85,11 @@ n-Track Studio Suite+ is a full DAW with a multilayer sampler, 400+ sample instr
 
 ## Technical
 
-- JUCE 8 · C++17 · CMake. Synthesis via [TinySoundFont](https://github.com/schellingb/TinySoundFont) (MIT), vendored in `Source/Engine/tsf.h` with Canopy patches (marked `CANOPY`) for page-based sample reads, voice-subset rendering and oldest-voice stealing. `.sf2` only — compressed `.sf3` must be converted first (Polyphone does it).
+- JUCE 8 · C++17 · CMake. Synthesis via [TinySoundFont](https://github.com/schellingb/TinySoundFont) (MIT), vendored in `Source/Engine/tsf.h` with Canopy patches (marked `CANOPY`) for page-based sample reads, voice-subset rendering and oldest-voice stealing. Loads `.sf2` and compressed `.sf3` (Ogg Vorbis, MuseScore format): an `.sf3` is decoded once by [stb_vorbis](https://github.com/nothings/stb) (public domain) into a cached 16-bit `.sf2` (`~/Library/Caches/Canopy Keys/Decompressed SF3` on Mac, `%LOCALAPPDATA%\Tagbor Audio\Canopy Keys\Decompressed SF3` on Windows) and streamed from there; later loads are instant. Delete that folder any time to reclaim disk space.
 - `Source/Engine/SampleStore` is the disk streamer: 16 K-frame pages of 16-bit audio, a lock-free request queue from the audio thread to one disk thread per file, pinned sample heads, LRU eviction against a global budget, and a grace period before freed pages are released. `RenderPool` splits every layer's voices across worker threads at real-time priority.
 - The engine (`Source/Engine`) has no JUCE dependency and a headless test: `g++ -O2 -std=c++17 Source/Engine/EngineTest.cpp Source/Engine/SoundFont.cpp Source/Engine/LayerRack.cpp -o engine_test && ./engine_test some.sf2`.
 - The streaming engine has its own: `cmake --build build --target canopy_stream_test`, then `canopy_stream_test small.sf2 bigpiano.sf2 [more.sf2 ...]` — it proves streamed output is sample-identical to an all-in-RAM render, plays a 20 s torture run and a 30 s four-layer "concert" under real-time pacing and fails on any cache miss or late block.
+- `.sf3` support has its own: `cmake --build build --target canopy_sf3_test`, then `canopy_sf3_test original.sf2 made-from-it.sf3` — checks the decoded sample layout is identical, audio matches, the cache is reused and damaged files fail cleanly.
 - The plugin logic has one too: `cmake --build build --target canopy_test`, then run it with an `.sf2`.
 - Installers: `packaging/make-mac-installer.sh 1.0.0` (DMG with a .pkg) and `packaging/windows-installer.iss` (Inno Setup).
 

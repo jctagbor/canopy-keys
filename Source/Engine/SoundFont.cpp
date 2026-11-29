@@ -3,6 +3,7 @@
 
 #include "SoundFont.h"
 #include "SampleStore.h"
+#include "Sf3Decompress.h"
 #include <algorithm>
 #include <mutex>
 #include <string>
@@ -67,9 +68,9 @@ static bool looksLikeSf2 (const char* p, size_t n)
     return n >= 12 && p[0] == 'R' && p[1] == 'I' && p[2] == 'F' && p[3] == 'F' && p[8] == 's' && p[9] == 'f' && p[10] == 'b' && p[11] == 'k';
 }
 
-static bool preflight (const char* p, size_t numBytes, std::string& error)
+static bool preflight (const char* p, size_t numBytes, std::string& error, bool allowCompressed = false)
 {
-    if (! looksLikeSf2 (p, numBytes)) { error = "Not a SoundFont (.sf2) file"; return false; }
+    if (! looksLikeSf2 (p, numBytes)) { error = "Not a SoundFont (.sf2 / .sf3) file"; return false; }
     // RIFF declares its own length; a shorter file was cut off while downloading or copying.
     const size_t declared = (size_t) ((unsigned char) p[4] | ((unsigned char) p[5] << 8) | ((unsigned char) p[6] << 16) | ((size_t) (unsigned char) p[7] << 24)) + 8;
     if (declared > numBytes + 1)
@@ -78,11 +79,10 @@ static bool preflight (const char* p, size_t numBytes, std::string& error)
               + std::to_string (numBytes / 1048576) + " MB. The download or copy was cut off - get the file again.";
         return false;
     }
-    // Compressed SoundFonts (.sf3 / ifil major 3, Ogg Vorbis samples) are not supported by this engine.
-    const size_t ifil = std::string (p, std::min<size_t> (numBytes, 256)).find ("ifil");
-    if (ifil != std::string::npos && ifil + 10 <= numBytes && (unsigned char) p[ifil + 8] >= 3)
+    // Compressed SoundFonts (.sf3, Ogg Vorbis samples) are decoded to a cached .sf2 by loadStreaming().
+    if (! allowCompressed && isCompressedSoundFont (p, numBytes))
     {
-        error = "This is a compressed SoundFont (version 3 / .sf3). Convert it to .sf2 with Polyphone and load that.";
+        error = "This is a compressed SoundFont (.sf3); load it from a file so it can be decompressed.";
         return false;
     }
     return true;
@@ -158,7 +158,35 @@ bool SoundFont::loadStreaming (const std::string& path, double sr, int voices, s
     fseeko (f, 0, SEEK_END); const unsigned long long fileSize = (unsigned long long) ftello (f); fseeko (f, 0, SEEK_SET);
    #endif
     if (got < 12) { std::fclose (f); error = "File is empty"; return false; }
-    if (! preflight (head, (size_t) fileSize, error)) { std::fclose (f); return false; }
+    if (! preflight (head, (size_t) fileSize, error, true)) { std::fclose (f); return false; }
+
+    if (isCompressedSoundFont (head, got))
+    {
+        // .sf3: decode once into a cached 16-bit .sf2 and stream that. The layer keeps the .sf3's path.
+        std::fclose (f);
+        const std::string copy = decompressedCopyOf (path, error, sf3Progress);
+        if (copy.empty()) return false;
+        std::FILE* probe = nullptr;
+       #if defined(_WIN32)
+        {
+            const int n = MultiByteToWideChar (CP_UTF8, 0, copy.c_str(), -1, nullptr, 0);
+            std::wstring w ((size_t) (n > 0 ? n : 1), L'\0');
+            if (n > 0) MultiByteToWideChar (CP_UTF8, 0, copy.c_str(), -1, &w[0], n);
+            probe = _wfopen (w.c_str(), L"rb");
+        }
+       #else
+        probe = std::fopen (copy.c_str(), "rb");
+       #endif
+        char h2[512] = {};
+        const size_t g2 = probe != nullptr ? std::fread (h2, 1, sizeof (h2), probe) : 0;
+        if (probe != nullptr) std::fclose (probe);
+        if (g2 < 12 || isCompressedSoundFont (h2, g2)) { error = "Could not decompress this .sf3"; return false; }
+        if (! loadStreaming (copy, sr, voices, error, preloadFrames)) return false;
+        sourcePath = path;
+        compressedSource = true;
+        return true;
+    }
+    compressedSource = false;
 
     store = SampleStore::open (path, error);
     if (store == nullptr) { std::fclose (f); return false; }

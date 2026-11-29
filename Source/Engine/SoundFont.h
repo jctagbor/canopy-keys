@@ -1,7 +1,7 @@
 // Canopy Keys - SoundFont instrument rack for live keys players
 // Copyright (c) 2026 John Carl Tagbor (Tagbor Audio). MIT License.
 //
-// SoundFont: a loaded .sf2 file. Wraps TinySoundFont (tsf.h, MIT) and keeps every
+// SoundFont: a loaded .sf2 (or .sf3) file. Wraps TinySoundFont (tsf.h, MIT) and keeps every
 // call that can allocate memory off the audio thread. After load() returns, the
 // object is real-time safe: noteOn / noteOff / render never allocate.
 
@@ -11,6 +11,7 @@
 #include <memory>
 #include <cstdint>
 #include <cstddef>
+#include <functional>
 
 struct tsf; // TinySoundFont handle (opaque here)
 
@@ -41,6 +42,10 @@ public:
     // of every sample are read now; the rest streams from disk while playing. This is the
     // normal path. Fonts on the same path share one page cache (see SampleStore).
     bool loadStreaming (const std::string& path, double sampleRate, int maxVoices, std::string& error, uint32_t preloadFrames = 32768);
+    // .sf3 files are decoded once into a cached .sf2 (see Sf3Decompress.h) and streamed from there.
+    // `sf3Progress` (optional, set before loading) gets 0..1 while a first-time decode runs.
+    std::function<void (float)> sf3Progress;
+    bool wasCompressed() const { return compressedSource; }
     bool isStreaming() const { return store != nullptr; }
     class SampleStore* sampleStore() const { return store.get(); }
     // Audio thread, once per block before render(): asks the disk thread for the pages each
@@ -89,6 +94,7 @@ private:
     std::vector<PresetInfo> presetList;
     std::string sourcePath;
     size_t sampleMemory = 0;
+    bool compressedSource = false;
     int activePreset = -1;
     int maxVoices = 128;
     double sampleRate = 48000.0;
