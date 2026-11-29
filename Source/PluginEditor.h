@@ -12,6 +12,7 @@ class PlayTab;
 class LayersTab;
 class SetlistTab;
 class MidiTab;
+class ScrollHost;
 
 class KeysEditor : public juce::AudioProcessorEditor,
                    private juce::ChangeListener,
@@ -32,18 +33,29 @@ public:
     // Shared helpers for the tabs.
     void chooseSoundFont (int layerIndex);        // async file chooser -> loads into layer
     void showLayer (int layerIndex);              // switches to the Layers tab
+    void showDeviceSettings();                    // standalone audio/MIDI settings (phones have no Options button)
+    void showBluetoothMidi();                     // Android/iOS Bluetooth MIDI pairing
+    // Layout class from the usable area: compact = phones and tablet portrait, narrow = phone portrait.
+    bool compactLayout() const { return contentArea.getWidth() < 960 || contentArea.getHeight() < 640; }
+    bool narrowLayout() const  { return contentArea.getWidth() < 720; }
     KeysProcessor& processor;
     CanopyLookAndFeel lnf;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
+    juce::Rectangle<int> safeArea() const;        // editor area clear of camera cutouts / system bars
+    void importFromDevice (int layerIndex);       // Android: pick files via the system picker, copy them in
+
+    juce::Rectangle<int> contentArea { 0, 0, 1000, 700 };
+    int autosaveTicks = 0, lastSavedHash = 0;
 
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
     std::unique_ptr<PlayTab> play;
     std::unique_ptr<LayersTab> layers;
     std::unique_ptr<SetlistTab> setlist;
     std::unique_ptr<MidiTab> midi;
+    std::unique_ptr<ScrollHost> layersHost, setlistHost, midiHost;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Label footer;
 

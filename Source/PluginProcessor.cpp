@@ -34,10 +34,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout KeysProcessor::createLayout(
     L.add (std::make_unique<I> (juce::ParameterID { ID::voices, 1 }, "Voices per layer", 32, 512, 128));
     {
         const int ramMB = (int) juce::SystemStats::getMemorySizeInMegabytes();
+       #if JUCE_ANDROID || JUCE_IOS
+        // Phones: the OS kills apps that hold too much RAM, and big/little cores make many render
+        // threads counter-productive at small buffer sizes.
+        const int defCache = juce::jlimit (256, 1536, ramMB > 0 ? ramMB / 10 : 768);
+       #else
         const int defCache = juce::jlimit (512, 4096, ramMB > 0 ? ramMB / 4 : 1024);
+       #endif
         L.add (std::make_unique<I> (juce::ParameterID { ID::cache, 1 }, "Sample cache (MB)", 256, 16384, defCache));
         const int hw = (int) std::thread::hardware_concurrency();
+       #if JUCE_ANDROID || JUCE_IOS
+        const int defThreads = juce::jlimit (1, 2, hw > 0 ? hw / 2 : 2);
+       #else
         const int defThreads = juce::jlimit (1, 4, hw > 0 ? hw / 2 : 2);
+       #endif
         L.add (std::make_unique<I> (juce::ParameterID { ID::threads, 1 }, "Render threads", 1, 8, defThreads));
     }
     L.add (std::make_unique<P> (juce::ParameterID { ID::tune, 1 }, "Master tune", juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f,
@@ -976,3 +986,119 @@ juce::AudioProcessorEditor* KeysProcessor::createEditor() { return new KeysEdito
 } // namespace canopy
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new canopy::KeysProcessor(); }
+
+// ---------------------------------------------------------------- importing (Android)
+namespace canopy
+{
+juce::File KeysProcessor::importedSoundFontFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("SoundFonts");
+}
+
+juce::Array<juce::File> KeysProcessor::importedSoundFonts() const
+{
+    juce::Array<juce::File> out;
+    for (const auto& f : importedSoundFontFolder().findChildFiles (juce::File::findFiles, false, "*"))
+        if (f.hasFileExtension (".sf2;.sf3")) out.add (f);
+    struct ByName { static int compareElements (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()); } } cmp;
+    out.sort (cmp);
+    return out;
+}
+
+bool KeysProcessor::isSoundFontInUse (const juce::File& f) const
+{
+    for (int i = 0; i < kLayers; ++i)
+        if (juce::File (getLayerPath (i)) == f) return true;
+    return false;
+}
+
+juce::String KeysProcessor::importStatus() const
+{
+    const juce::ScopedLock sl (importLock);
+    return importText;
+}
+
+void KeysProcessor::importSoundFonts (const juce::Array<juce::URL>& urls, int layerIndex)
+{
+    auto setText = [this] (const juce::String& t) { const juce::ScopedLock sl (importLock); importText = t; };
+    importer.addJob ([this, urls, layerIndex, setText]
+    {
+        const auto folder = importedSoundFontFolder();
+        folder.createDirectory();
+        juce::Array<juce::File> done;
+        juce::StringArray problems;
+        for (const auto& url : urls)
+        {
+            juce::String name;
+            juce::int64 total = -1;
+            std::unique_ptr<juce::InputStream> in;
+           #if JUCE_ANDROID
+            const auto doc = juce::AndroidDocument::fromDocument (url);
+            if (doc.hasValue())
+            {
+                const auto info = doc.getInfo();
+                name = info.getName();
+                total = info.getSizeInBytes();
+                in = doc.createInputStream();
+            }
+           #else
+            const auto local = url.getLocalFile();
+            name = local.getFileName();
+            total = local.getSize();
+            in = local.createInputStream();
+           #endif
+            if (name.isEmpty()) name = juce::URL::removeEscapeChars (url.getFileName()).fromLastOccurrenceOf ("/", false, false);
+            name = juce::File::createLegalFileName (name);
+            if (! name.endsWithIgnoreCase (".sf2") && ! name.endsWithIgnoreCase (".sf3")) { problems.add (name + " is not a .sf2 / .sf3 SoundFont"); continue; }
+            if (in == nullptr) { problems.add ("Could not open " + name); continue; }
+            if (total <= 0) total = in->getTotalLength();
+
+            const auto dest = folder.getChildFile (name);
+            if (dest.existsAsFile() && total > 0 && dest.getSize() == total) { done.add (dest); continue; }   // already imported
+
+            const auto part = dest.withFileExtension (dest.getFileExtension().substring (1) + ".part");
+            part.deleteFile();
+            bool ok = false;
+            {
+                juce::FileOutputStream out (part);
+                if (out.openedOk())
+                {
+                    juce::HeapBlock<char> buf (1 << 20);
+                    juce::int64 copied = 0;
+                    int lastPct = -1;
+                    ok = true;
+                    for (;;)
+                    {
+                        const int n = in->read (buf.get(), 1 << 20);
+                        if (n <= 0) break;
+                        if (! out.write (buf.get(), (size_t) n)) { ok = false; break; }
+                        copied += n;
+                        const int pct = total > 0 ? (int) (100 * copied / total) : -1;
+                        if (pct != lastPct)
+                        {
+                            lastPct = pct;
+                            setText ("Importing " + name + (pct >= 0 ? "  " + juce::String (pct) + "%" : juce::String ("  ") + juce::File::descriptionOfSizeInBytes (copied)));
+                        }
+                    }
+                    out.flush();
+                    ok = ok && out.getStatus().wasOk() && (total <= 0 || copied == total);
+                }
+            }
+            if (ok && part.moveFileTo (dest)) done.add (dest);
+            else { part.deleteFile(); problems.add ("Could not copy " + name + " (is the phone's storage full?)"); }
+        }
+        setText ({});
+        juce::MessageManager::callAsync ([this, done, problems, layerIndex]
+        {
+            if (! done.isEmpty())
+            {
+                if (layerIndex >= 0) loadLayerFile (layerIndex, done[0]);
+                else loadLayerFiles (done);
+            }
+            if (! problems.isEmpty())
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import", problems.joinIntoString ("\n"));
+            stateChanged.sendChangeMessage();
+        });
+    });
+}
+} // namespace canopy

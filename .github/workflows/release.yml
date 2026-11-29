@@ -92,9 +92,14 @@ jobs:
           name: windows
           path: dist/*.exe
 
+  android:
+    name: Android
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
   release:
     name: Publish GitHub Release
-    needs: [version, mac, windows]
+    needs: [version, mac, windows, android]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -112,3 +117,4 @@ jobs:
           files: |
             dist/*.dmg
             dist/*.exe
+            dist/*.apk

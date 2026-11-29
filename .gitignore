@@ -6,3 +6,8 @@ dist/
 *.dmg
 *.exe
 .DS_Store
+android/Builds/
+android/JuceLibraryCode/
+android/CanopyKeys.jucer
+*.jks
+*.keystore

@@ -25,6 +25,10 @@ You have a folder of `.sf2` files — that perfect Rhodes, a choir, a cathedral 
 
 Then restart your music software.
 
+**Android** — download `Canopy-Keys-…-android.apk` on the phone, open it, and allow "Install unknown apps" for your browser / Files app when asked. Android 8+, 64-bit ARM (Pixel, Galaxy, most phones and tablets from the last several years). The layout adapts to the screen — portrait or landscape, phone or tablet.
+- **SoundFonts:** tap a layer's name → *Import from phone storage…* — the file is copied into the app once, then listed in that menu for instant loading.
+- **Keyboards:** USB MIDI (USB-C / OTG adapter) works as soon as it's plugged in; Bluetooth MIDI: *MIDI & Setup → Connect Bluetooth MIDI…*. *Audio / MIDI* on the Play tab sets the buffer size (smaller = lower latency, until it crackles).
+
 **Build it yourself** (no releases yet, or you want the latest): download this repo, then double-click `Build Canopy Keys (Mac).command` or right-click `Build Canopy Keys (Windows).bat` → Run as administrator. The script fetches the free compiler tools if needed; first build takes 10–20 minutes.
 
 ## Quick start
@@ -92,5 +96,7 @@ n-Track Studio Suite+ is a full DAW with a multilayer sampler, 400+ sample instr
 - `.sf3` support has its own: `cmake --build build --target canopy_sf3_test`, then `canopy_sf3_test original.sf2 made-from-it.sf3` — checks the decoded sample layout is identical, audio matches, the cache is reused and damaged files fail cleanly.
 - The plugin logic has one too: `cmake --build build --target canopy_test`, then run it with an `.sf2`.
 - Installers: `packaging/make-mac-installer.sh 1.0.0` (DMG with a .pkg) and `packaging/windows-installer.iss` (Inno Setup).
+- Android: JUCE's CMake API has no Android target, so `android/make_jucer.py` writes a Projucer project from the same sources, Projucer `--resave` generates the Gradle project, and `.github/workflows/android.yml` builds the APK (arm64-v8a, minSdk 26, Oboe, 16 KB-page aligned). Signing uses the `ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_PASS` / `ANDROID_KEY_ALIAS` repository secrets; without them each build gets a throwaway key (updates then need an uninstall first).
+- The editor adapts to its size (`compactLayout()` / `narrowLayout()` in `PluginEditor`): desktop and landscape tablets get the full layout, phones and portrait tablets a compact one. `canopy_ui_preview font.sf2 <tab> 3 <width> <height> out.png` renders any tab at any size for checking layouts.
 
 Made by **John Carl Tagbor** · Tagbor Audio · MIT License. If it helps your Sunday, tell another keys player.

@@ -1,0 +1,95 @@
+name: Android APK
+
+# Builds the Android app (standalone Canopy Keys). release.yml calls this for every release so the
+# APK ships next to the Mac/Windows installers; pushes to android-port build it on its own.
+on:
+  push:
+    branches: [android-port]
+  workflow_dispatch:
+  workflow_call:
+  workflow_call:
+    outputs: {}
+
+jobs:
+  android:
+    name: Android (arm64) - APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: JUCE 8.0.4
+        run: git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+
+      - name: Projucer (cached)
+        id: pjcache
+        uses: actions/cache@v4
+        with:
+          path: projucer-bin
+          key: projucer-8.0.4-${{ runner.os }}-v1
+
+      - name: Build Projucer
+        if: steps.pjcache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libfreetype-dev libfontconfig1-dev libcurl4-openssl-dev libx11-dev libxrandr-dev libxinerama-dev libxext-dev libxcursor-dev libasound2-dev
+          cmake -S JUCE -B projucer-build -DJUCE_BUILD_EXTRAS=ON -DCMAKE_BUILD_TYPE=Release > /dev/null
+          cmake --build projucer-build --target Projucer -j4 > projucer-build.log 2>&1 || { tail -40 projucer-build.log; exit 1; }
+          mkdir -p projucer-bin
+          cp "$(find projucer-build -name Projucer -type f -perm -u+x | head -1)" projucer-bin/Projucer
+
+      - name: Generate the Android Studio project
+        env:
+          # Signing: your own key from the ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASS / ANDROID_KEY_ALIAS
+          # repository secrets. Without them a throwaway key is made for this build only, which means
+          # Android will refuse to install the next build over this one (uninstall first).
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          sudo apt-get install -y -q xvfb libfreetype6 libfontconfig1 libcurl4 > /dev/null 2>&1 || true
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export CANOPY_KEYSTORE="$RUNNER_TEMP/release.jks" CANOPY_KEYSTORE_PASS="$KS_PASS" CANOPY_KEY_ALIAS="${KS_ALIAS:-canopy}"
+            echo "Signing with your key from repository secrets"
+          else
+            P=$(openssl rand -hex 16)
+            keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.jks" -storetype JKS -alias canopy -keyalg RSA -keysize 2048 -validity 36500 \
+                    -storepass "$P" -keypass "$P" -dname "CN=Canopy Keys, O=Tagbor Audio" > /dev/null 2>&1
+            export CANOPY_KEYSTORE="$RUNNER_TEMP/throwaway.jks" CANOPY_KEYSTORE_PASS="$P" CANOPY_KEY_ALIAS=canopy
+            echo "::warning::No ANDROID_KEYSTORE_B64 secret - signed with a throwaway key. Add the secrets so updates install over the previous version."
+          fi
+          python3 android/make_jucer.py "$PWD/JUCE"
+          xvfb-run -a projucer-bin/Projucer --resave android/CanopyKeys.jucer
+          test -f android/Builds/Android/app/build.gradle
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK pieces (NDK + CMake that the project pins)
+        run: |
+          NDK=$(grep -oE 'ndkVersionString = "[^"]+"' android/Builds/Android/app/build.gradle | cut -d'"' -f2)
+          echo "NDK $NDK"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK" "cmake;3.22.1" "platforms;android-34" > /dev/null
+
+      - name: Build APK
+        working-directory: android/Builds/Android
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --console=plain 2>&1 | tee gradle.log || { grep -E "error:|FAILED|What went wrong" -A3 gradle.log | head -60 | sed 's/^/::error::/'; exit 1; }
+
+      - name: Collect
+        run: |
+          VERSION=$(tr -d '[:space:]' < VERSION)
+          mkdir -p dist
+          APK=$(find android/Builds/Android/app/build/outputs/apk -name "*.apk" | head -1)
+          echo "APK: $APK"
+          cp "$APK" "dist/Canopy-Keys-$VERSION-android.apk"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk

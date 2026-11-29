@@ -1,5 +1,7 @@
 // Canopy Keys - developer tool: opens the editor in a window with a SoundFont loaded so the UI can be
 // screenshotted / eyeballed without a host.   usage: canopy_ui_preview some.sf2 [tabIndex] [seconds]
+// Snapshot mode (no window): canopy_ui_preview some.sf2 tabIndex seconds width height out.png
+//   renders the editor at width x height (e.g. 448 960 = phone portrait) and writes a PNG.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
@@ -30,11 +32,30 @@ public:
         processor->addItemFromCurrent ("Altar call");
         processor->addItemFromCurrent ("Closing");
 
-        window = std::make_unique<juce::DocumentWindow> ("Canopy Keys", juce::Colours::black, juce::DocumentWindow::allButtons);
         auto* ed = dynamic_cast<KeysEditor*> (processor->createEditor());
-        window->setContentOwned (ed, true);
-        window->centreWithSize (ed->getWidth(), ed->getHeight());
-        window->setVisible (true);
+        const bool snapshot = args.size() > 5;
+        if (snapshot)
+        {
+            const int w = args[3].getIntValue(), h = args[4].getIntValue();
+            const juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (args[5].unquoted()));
+            snapEditor.reset (ed);
+            ed->setSize (w, h);
+            juce::Timer::callAfterDelay (juce::jmax (500, secs * 1000 - 300), [ed, out]
+            {
+                ed->resized();
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+                out.deleteFile();
+                juce::FileOutputStream os (out);
+                juce::PNGImageFormat().writeImageToStream (img, os);
+            });
+        }
+        else
+        {
+            window = std::make_unique<juce::DocumentWindow> ("Canopy Keys", juce::Colours::black, juce::DocumentWindow::allButtons);
+            window->setContentOwned (ed, true);
+            window->centreWithSize (ed->getWidth(), ed->getHeight());
+            window->setVisible (true);
+        }
 
         // Drive the audio thread from a timer so loads install and the keyboard shows held notes.
         pump.processor = processor.get();
@@ -50,7 +71,7 @@ public:
         juce::Timer::callAfterDelay (secs * 1000, [] { juce::JUCEApplication::getInstance()->systemRequestedQuit(); });
     }
 
-    void shutdown() override { pump.stopTimer(); window = nullptr; processor = nullptr; }
+    void shutdown() override { pump.stopTimer(); window = nullptr; snapEditor = nullptr; processor = nullptr; }
 
     struct Pump : public juce::Timer
     {
@@ -61,6 +82,7 @@ public:
     } pump;
     std::unique_ptr<KeysProcessor> processor;
     std::unique_ptr<juce::DocumentWindow> window;
+    std::unique_ptr<juce::Component> snapEditor;
 };
 
 START_JUCE_APPLICATION (PreviewApp)

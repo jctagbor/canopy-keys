@@ -16,7 +16,9 @@
 #include <vector>
 
 #define STB_VORBIS_HEADER_ONLY
-#define STB_VORBIS_NO_PUSHDATA_API
+#ifndef STB_VORBIS_NO_PUSHDATA_API
+ #define STB_VORBIS_NO_PUSHDATA_API
+#endif
 #if defined(__clang__)
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Weverything"

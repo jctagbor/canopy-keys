@@ -2,6 +2,9 @@
 // Copyright (c) 2026 John Carl Tagbor (Tagbor Audio). MIT License.
 
 #include "PluginEditor.h"
+#if JucePlugin_Build_Standalone && (JUCE_ANDROID || JUCE_IOS)
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
 
 namespace canopy
 {
@@ -33,6 +36,88 @@ static void askForText (juce::Component* parent, const juce::String& title, cons
         if (result == 1) onOk (w->getTextEditorContents ("text"));
     }), true);
 }
+
+// ---------------------------------------------------------------- adaptive layout helpers
+// Desktop (the 1000x700 window, tablets in landscape) uses the original layouts. Anything smaller
+// - a phone in either orientation, a tablet in portrait - uses "compact" layouts: bigger touch
+// targets, stacked rows, and tabs that scroll when they don't fit. "Narrow" = phone portrait.
+static bool isMobileDevice()
+{
+   #if JUCE_ANDROID || JUCE_IOS
+    return true;
+   #else
+    return false;
+   #endif
+}
+
+// Height a label needs to show all its text word-wrapped at `width`.
+static int textHeight (const juce::Label& l, int width)
+{
+    if (width <= 12 || l.getText().isEmpty()) return 0;
+    juce::AttributedString s;
+    s.setWordWrap (juce::AttributedString::byWord);
+    s.append (l.getText(), l.getFont());
+    juce::TextLayout t;
+    t.createLayout (s, (float) (width - 12));   // Label's default border is 5 px each side
+    return (int) std::ceil (t.getHeight()) + 6;
+}
+
+// Long help texts: wrap onto more lines in compact layouts (whose heights come from textHeight)
+// instead of being squeezed sideways; desktop layouts keep the default squeeze-to-fit.
+static void wrapLabels (bool wrap, std::initializer_list<juce::Label*> labels)
+{
+    for (auto* l : labels) l->setMinimumHorizontalScale (wrap ? 1.0f : 0.0f);
+}
+
+// Touch drags on these adjust the control instead of scrolling the page.
+static void keepDragsLocal (juce::Component& c)
+{
+    for (auto* ch : c.getChildren())
+    {
+        if (dynamic_cast<juce::Slider*> (ch) != nullptr || dynamic_cast<juce::TextEditor*> (ch) != nullptr
+            || dynamic_cast<juce::MidiKeyboardComponent*> (ch) != nullptr)
+            ch->setViewportIgnoreDragFlag (true);
+        keepDragsLocal (*ch);
+    }
+}
+
+// Stacks rows top to bottom and keeps track of the height used, so one function can both lay out
+// a tab and report how tall it needs to be.
+struct Rows
+{
+    int x, w, y;
+    juce::Rectangle<int> next (int h, int gap = 6) { juce::Rectangle<int> r (x, y, w, h); y += h + gap; return r; }
+    void gap (int g) { y += g; }
+};
+
+// Puts a tab in a vertical scroller. `heightFor (width, visibleHeight)` returns how tall the tab
+// wants to be, or 0 for "exactly the visible height" (the desktop layouts).
+class ScrollHost : public juce::Component
+{
+public:
+    using HeightFn = std::function<int (int, int)>;
+    ScrollHost (juce::Component& c, HeightFn fn) : content (c), heightFor (std::move (fn))
+    {
+        view.setViewedComponent (&content, false);
+        view.setScrollBarsShown (true, false);
+        view.setScrollBarThickness (isMobileDevice() ? 6 : 10);
+        view.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
+        addAndMakeVisible (view);
+        keepDragsLocal (content);
+    }
+    void resized() override
+    {
+        view.setBounds (getLocalBounds());
+        int w = getWidth();
+        int h = heightFor (w, getHeight());
+        if (h > getHeight()) { w -= view.getScrollBarThickness(); h = heightFor (w, getHeight()); }
+        content.setSize (w, juce::jmax (h, getHeight()));
+    }
+private:
+    juce::Viewport view;
+    juce::Component& content;
+    HeightFn heightFor;
+};
 
 // ---------------------------------------------------------------- small widgets
 class Knob : public juce::Component
@@ -197,17 +282,36 @@ public:
     void resized() override
     {
         auto r = getLocalBounds().reduced (8, 6);
-        number.setBounds (r.removeFromLeft (30));
+        const int w = getWidth();
+        if (w < 640)
+        {
+            // Phone portrait: two lines - [# name range M S] / [preset level].
+            auto top = r.removeFromTop (r.getHeight() / 2).withTrimmedBottom (2);
+            auto bot = r.withTrimmedTop (2);
+            number.setBounds (top.removeFromLeft (40)); top.removeFromLeft (6);
+            solo.setBounds (top.removeFromRight (40)); top.removeFromRight (4);
+            mute.setBounds (top.removeFromRight (40)); top.removeFromRight (6);
+            range.setVisible (! status.isVisible());
+            if (status.isVisible()) { status.setBounds (top.removeFromRight (top.getWidth() / 2)); top.removeFromRight (4); }
+            else { range.setBounds (top.removeFromRight (juce::jmin (104, top.getWidth() / 3))); top.removeFromRight (4); }
+            name.setBounds (top);
+            level.setBounds (bot.removeFromRight (juce::jmin (170, bot.getWidth() * 2 / 5))); bot.removeFromRight (6);
+            preset.setBounds (bot);
+            return;
+        }
+        const bool touch = w < 960;   // compact single line: bigger buttons
+        const int bw = touch ? 40 : 28;
+        number.setBounds (r.removeFromLeft (touch ? 40 : 30));
         r.removeFromLeft (6);
-        name.setBounds (r.removeFromLeft (170));
+        name.setBounds (r.removeFromLeft (juce::jlimit (120, 170, w / 6)));
         r.removeFromLeft (6);
         auto right = r;
-        solo.setBounds (right.removeFromRight (28)); right.removeFromRight (4);
-        mute.setBounds (right.removeFromRight (28)); right.removeFromRight (8);
-        level.setBounds (right.removeFromRight (190)); right.removeFromRight (8);
-        range.setBounds (right.removeFromRight (120));
-        right.removeFromRight (6);
-        if (status.isVisible()) { status.setBounds (right.removeFromRight (160)); right.removeFromRight (6); }
+        solo.setBounds (right.removeFromRight (bw)); right.removeFromRight (4);
+        mute.setBounds (right.removeFromRight (bw)); right.removeFromRight (8);
+        level.setBounds (right.removeFromRight (juce::jlimit (120, 190, w / 5))); right.removeFromRight (8);
+        range.setVisible (w >= 820);
+        if (range.isVisible()) { range.setBounds (right.removeFromRight (120)); right.removeFromRight (6); }
+        if (status.isVisible()) { status.setBounds (right.removeFromRight (juce::jmin (160, right.getWidth() / 2))); right.removeFromRight (6); }
         preset.setBounds (right);
     }
 
@@ -260,13 +364,25 @@ public:
         addAndMakeVisible (reverb); reverbAtt = std::make_unique<SA> (p.apvts, ID::revmix, reverb.slider);
         addAndMakeVisible (chorus); chorusAtt = std::make_unique<SA> (p.apvts, ID::chomix, chorus.slider);
 
+        settings.setButtonText ("Audio / MIDI");
+        settings.onClick = [this] { ed.showDeviceSettings(); };
+        addChildComponent (settings);
+
         for (int i = 0; i < kLayers; ++i)
         {
             strips.add (new LayerStrip (e, i));
-            addAndMakeVisible (strips.getLast());
+            stripHolder.addAndMakeVisible (strips.getLast());
         }
+        stripView.setViewedComponent (&stripHolder, false);
+        stripView.setScrollBarsShown (true, false);
+        stripView.setScrollBarThickness (isMobileDevice() ? 6 : 10);
+        stripView.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
+        addAndMakeVisible (stripView);
+        keepDragsLocal (stripHolder);
         addAndMakeVisible (keyboard);
-        hint.setText ("Drop .sf2 / .sf3 files anywhere on this window. Gold keys = Canopy Pads zone (silent here, handed to Pads).", juce::dontSendNotification);
+        keyboard.setScrollButtonWidth (28);
+        hint.setText (isMobileDevice() ? "Tap a layer's name to load a SoundFont. Gold keys = Canopy Pads zone (silent here, handed to Pads)."
+                                       : "Drop .sf2 / .sf3 files anywhere on this window. Gold keys = Canopy Pads zone (silent here, handed to Pads).", juce::dontSendNotification);
         styleLabel (hint, 11.0f, false, col::muted, juce::Justification::centred);
         addAndMakeVisible (hint);
     }
@@ -289,6 +405,9 @@ public:
         stream.setText ("Streaming: " + juce::String (KeysProcessor::streamingResidentBytes() / 1048576) + " MB in RAM of " + juce::String (KeysProcessor::streamingBudgetBytes() / 1048576) + " MB cache  -  "
                         + (misses == 0 ? juce::String ("no dropouts") : juce::String (misses) + " dropout" + (misses == 1 ? "" : "s")), juce::dontSendNotification);
         stream.setColour (juce::Label::textColourId, misses == 0 ? col::muted : col::danger);
+        const auto imp = p.importStatus();
+        if (imp.isNotEmpty()) { link.setText (imp, juce::dontSendNotification); link.setColour (juce::Label::textColourId, col::gold); importShown = true; }
+        else if (importShown) { importShown = false; link.setColour (juce::Label::textColourId, col::accent); refresh(); }
         const float pk = p.outputPeak.load();
         if (std::abs (pk - lastPeak) > 0.01f) { lastPeak = pk; repaint (meter); }
     }
@@ -305,44 +424,134 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (14, 8);
-        auto top = r.removeFromTop (96);
-        auto left = top.removeFromLeft (340);
-        title.setBounds (left.removeFromTop (30));
-        subtitle.setBounds (left.removeFromTop (18));
-        auto btns = left.removeFromTop (30).withTrimmedTop (6);
-        add.setBounds (btns.removeFromLeft (140)); btns.removeFromLeft (6);
-        allOff.setBounds (btns.removeFromLeft (84)); btns.removeFromLeft (6);
-        panic.setBounds (btns.removeFromLeft (80));
+        const bool compact = ed.compactLayout(), narrow = ed.narrowLayout();
+        settings.setVisible (isMobileDevice());
+        subtitle.setVisible (! compact);
+        for (auto* l : { &latency, &voices, &stream, &link })
+            l->setJustificationType (narrow ? juce::Justification::centredLeft : juce::Justification::centredRight);
 
-        auto right = top.removeFromRight (330);
-        link.setBounds (right.removeFromTop (18));
-        latency.setBounds (right.removeFromTop (18));
-        voices.setBounds (right.removeFromTop (18));
-        stream.setBounds (right.removeFromTop (18));
-        meter = right.removeFromTop (12).withTrimmedTop (3).withTrimmedLeft (60);
+        if (! compact)
+        {
+            auto r = getLocalBounds().reduced (14, 8);
+            auto top = r.removeFromTop (96);
+            auto left = top.removeFromLeft (340);
+            title.setBounds (left.removeFromTop (30));
+            subtitle.setBounds (left.removeFromTop (18));
+            auto btns = left.removeFromTop (30).withTrimmedTop (6);
+            add.setBounds (btns.removeFromLeft (140)); btns.removeFromLeft (6);
+            allOff.setBounds (btns.removeFromLeft (84)); btns.removeFromLeft (6);
+            panic.setBounds (btns.removeFromLeft (80));
+            if (settings.isVisible()) { btns.removeFromLeft (6); settings.setBounds (btns.removeFromLeft (100)); }
 
-        auto knobs = top.withTrimmedLeft (10);
-        master.setBounds (knobs.removeFromLeft (90));
-        reverb.setBounds (knobs.removeFromLeft (90));
-        chorus.setBounds (knobs.removeFromLeft (90));
+            auto right = top.removeFromRight (330);
+            link.setBounds (right.removeFromTop (18));
+            latency.setBounds (right.removeFromTop (18));
+            voices.setBounds (right.removeFromTop (18));
+            stream.setBounds (right.removeFromTop (18));
+            meter = right.removeFromTop (12).withTrimmedTop (3).withTrimmedLeft (60);
 
-        r.removeFromTop (4);
-        keyboard.setBounds (r.removeFromBottom (74));
-        keyboard.setKeyWidth ((float) keyboard.getWidth() / 52.0f);   // 88 keys = 52 white keys
-        hint.setBounds (r.removeFromBottom (18));
-        const int rowH = juce::jmin (52, r.getHeight() / kLayers);
-        for (auto* s : strips) s->setBounds (r.removeFromTop (rowH).reduced (0, 1));
+            auto knobs = top.withTrimmedLeft (10);
+            master.setBounds (knobs.removeFromLeft (90));
+            reverb.setBounds (knobs.removeFromLeft (90));
+            chorus.setBounds (knobs.removeFromLeft (90));
+
+            r.removeFromTop (4);
+            layoutKeyboard (r.removeFromBottom (74), false);
+            hint.setVisible (true);
+            hint.setBounds (r.removeFromBottom (18));
+            layoutStrips (r, juce::jmin (52, r.getHeight() / kLayers));
+            return;
+        }
+
+        auto r = getLocalBounds().reduced (8, 6);
+        if (narrow)
+        {
+            // Phone portrait.
+            auto row = r.removeFromTop (36);
+            panic.setBounds (row.removeFromRight (80)); row.removeFromRight (6);
+            if (settings.isVisible()) { settings.setBounds (row.removeFromRight (104)); row.removeFromRight (6); }
+            title.setBounds (row);
+            r.removeFromTop (6);
+            row = r.removeFromTop (40);
+            allOff.setBounds (row.removeFromRight (104)); row.removeFromRight (6);
+            add.setBounds (row);
+            r.removeFromTop (4);
+            auto knobs = r.removeFromTop (88);
+            const int kw = knobs.getWidth() / 3;
+            master.setBounds (knobs.removeFromLeft (kw)); reverb.setBounds (knobs.removeFromLeft (kw)); chorus.setBounds (knobs);
+            link.setBounds (r.removeFromTop (16));
+            latency.setBounds (r.removeFromTop (16));
+            voices.setBounds (r.removeFromTop (16));
+            stream.setBounds (r.removeFromTop (16));
+            meter = r.removeFromTop (12).withTrimmedTop (4).reduced (5, 0);
+            r.removeFromTop (4);
+            layoutKeyboard (r.removeFromBottom (juce::jlimit (96, 140, r.getHeight() / 5)), true);
+        }
+        else
+        {
+            // Phone landscape / tablet portrait: one header band.
+            auto top = r.removeFromTop (84);
+            auto left = top.removeFromLeft (juce::jmin (420, top.getWidth() / 2));
+            title.setBounds (left.removeFromTop (30));
+            auto btns = left.removeFromTop (40).withTrimmedTop (4);
+            const int n = settings.isVisible() ? 4 : 3;
+            const int bw = (btns.getWidth() - 6 * (n - 1)) / n;
+            add.setBounds (btns.removeFromLeft (bw)); btns.removeFromLeft (6);
+            allOff.setBounds (btns.removeFromLeft (bw)); btns.removeFromLeft (6);
+            panic.setBounds (btns.removeFromLeft (bw));
+            if (settings.isVisible()) { btns.removeFromLeft (6); settings.setBounds (btns); }
+            auto knobs = top.removeFromLeft (juce::jmin (230, top.getWidth() / 2)).withTrimmedLeft (8);
+            const int kw = knobs.getWidth() / 3;
+            master.setBounds (knobs.removeFromLeft (kw)); reverb.setBounds (knobs.removeFromLeft (kw)); chorus.setBounds (knobs);
+            link.setBounds (top.removeFromTop (16));
+            latency.setBounds (top.removeFromTop (16));
+            voices.setBounds (top.removeFromTop (16));
+            stream.setBounds (top.removeFromTop (16));
+            meter = top.removeFromTop (12).withTrimmedTop (3).withTrimmedLeft (60);
+            r.removeFromTop (4);
+            layoutKeyboard (r.removeFromBottom (r.getHeight() < 360 ? 84 : 104), true);
+        }
+        hint.setVisible (false);
+        r.removeFromBottom (4);
+        layoutStrips (r, narrow ? 78 : 48);
+    }
+
+    // Rack rows live in their own scroller: on a phone they scroll, on desktop they just fit.
+    void layoutStrips (juce::Rectangle<int> area, int rowH)
+    {
+        stripView.setBounds (area);
+        const int total = rowH * kLayers;
+        const int w = area.getWidth() - (total > area.getHeight() ? stripView.getScrollBarThickness() : 0);
+        stripHolder.setSize (w, juce::jmax (total, area.getHeight()));
+        for (int i = 0; i < strips.size(); ++i) strips[i]->setBounds (juce::Rectangle<int> (0, i * rowH, w, rowH).reduced (0, 1));
+    }
+
+    // Desktop shows all 88 keys. On a touch screen keys must stay finger-sized, so the keyboard
+    // scrolls (arrows at the ends) and starts at C3.
+    void layoutKeyboard (juce::Rectangle<int> area, bool touchSized)
+    {
+        keyboard.setBounds (area);
+        const float fit = (float) area.getWidth() / 52.0f;   // 88 keys = 52 white keys
+        const float kw = touchSized ? juce::jmax (fit, 34.0f) : fit;
+        const bool scrolls = kw > fit + 0.5f;
+        keyboard.setScrollButtonsVisible (scrolls);
+        keyboard.setKeyWidth (kw);
+        if (scrolls && ! keyboardPlaced) { keyboard.setLowestVisibleKey (48); keyboardPlaced = true; }
+        if (! scrolls) { keyboard.setLowestVisibleKey (21); keyboardPlaced = false; }
     }
 
     KeysEditor& ed;
     KeysProcessor& p;
     juce::Label title, subtitle, latency, voices, stream, link, hint;
-    juce::TextButton add, allOff, panic;
+    juce::TextButton add, allOff, panic, settings;
     Knob master { "MASTER" }, reverb { "REVERB" }, chorus { "CHORUS" };
     std::unique_ptr<SA> masterAtt, reverbAtt, chorusAtt;
     juce::OwnedArray<LayerStrip> strips;
+    juce::Viewport stripView;
+    juce::Component stripHolder;
     ZoneKeyboard keyboard;
+    bool keyboardPlaced = false;
+    bool importShown = false;
     juce::Rectangle<int> meter;
     float lastPeak = 0.0f;
 };
@@ -504,8 +713,81 @@ public:
         learnRange.setToggleState (step > 0 && mine, juce::dontSendNotification);
     }
 
+    // Phone / tablet-portrait layout. Returns the height used (also when not applying bounds).
+    int layoutCompact (int width, bool apply)
+    {
+        const bool narrow = ed.narrowLayout();
+        auto put = [apply] (juce::Component& c, juce::Rectangle<int> b) { if (apply) c.setBounds (b); };
+        Rows rows { 10, width - 20, 8 };
+        {
+            auto row = rows.next (40);
+            const int bw = row.getWidth() / kLayers;
+            for (int i = 0; i < kLayers; ++i) put (*pick[i], (i == kLayers - 1 ? row : row.removeFromLeft (bw)).reduced (2, 0));
+        }
+        rows.gap (2);
+        put (heading, rows.next (26, 0));
+        put (info, rows.next (textHeight (info, rows.w), 4));
+        if (narrow)
+        {
+            auto row = rows.next (40);
+            put (clear, row.removeFromRight (84)); row.removeFromRight (6);
+            put (load, row);
+            put (presetFilter, rows.next (36));
+            put (preset, rows.next (40));
+        }
+        else
+        {
+            auto row = rows.next (40);
+            put (load, row.removeFromLeft (150)); row.removeFromLeft (6);
+            put (clear, row.removeFromLeft (74)); row.removeFromLeft (10);
+            put (presetFilter, row.removeFromLeft (juce::jmin (200, row.getWidth() / 3))); row.removeFromLeft (6);
+            put (preset, row);
+        }
+        rows.gap (4);
+        {
+            juce::Component* ks[] = { &level, &pan, &transpose, &tune, &velcurve };
+            const int perRow = rows.w >= 500 ? 5 : 3;
+            const int kw = juce::jmin (110, rows.w / perRow);
+            auto row = rows.next (96);
+            for (int k = 0; k < 5; ++k)
+            {
+                if (k == perRow) row = rows.next (96);
+                put (*ks[k], row.removeFromLeft (kw));
+            }
+        }
+        const int lw = narrow ? 98 : 110;
+        auto grid = [&] (juce::Label& l, juce::Slider& sl) { auto line = rows.next (36, 2); put (l, line.removeFromLeft (lw)); put (sl, line); };
+        grid (lokeyL, lokey);
+        grid (hikeyL, hikey);
+        {
+            auto row = rows.next (40);
+            if (! narrow) row.removeFromLeft (lw);
+            put (fullRange, row.removeFromRight (124)); row.removeFromRight (6);
+            put (learnRange, row);
+        }
+        rows.gap (4);
+        grid (lovelL, lovel);
+        grid (hivelL, hivel);
+        rows.gap (4);
+        {
+            auto row = rows.next (40);
+            put (chanL, row.removeFromLeft (lw));
+            if (narrow) { put (chan, row); row = rows.next (40); }
+            else { put (chan, row.removeFromLeft (220)); row.removeFromLeft (16); }
+            put (sustain, row.removeFromLeft (150));
+            put (pbend, row.removeFromLeft (130));
+        }
+        rows.gap (6);
+        put (tip, rows.next (textHeight (tip, rows.w)));
+        return rows.y + 8;
+    }
+
+    int contentHeight (int width) { return ed.compactLayout() ? layoutCompact (width, false) : 0; }
+
     void resized() override
     {
+        wrapLabels (ed.compactLayout(), { &info, &tip });
+        if (ed.compactLayout()) { layoutCompact (getWidth(), true); return; }
         auto r = getLocalBounds().reduced (14, 10);
         auto left = r.removeFromLeft (170);
         for (auto* b : pick) { b->setBounds (left.removeFromTop (36)); left.removeFromTop (4); }
@@ -566,6 +848,53 @@ public:
 };
 
 // ---------------------------------------------------------------- SETLIST tab
+// File choosers: on Android the system picker returns content:// links, not paths. These turn a
+// chooser result into something the processor's File-based load/save can use.
+static juce::File chosenFileToRead (const juce::FileChooser& fc)
+{
+   #if JUCE_ANDROID
+    const auto url = fc.getURLResult();
+    if (url.isEmpty()) return {};
+    if (url.isLocalFile()) return url.getLocalFile();
+    auto in = juce::AndroidDocument::fromDocument (url).createInputStream();
+    if (in == nullptr) return {};
+    auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("canopy-picked.json");
+    tmp.deleteFile();
+    {
+        juce::FileOutputStream os (tmp);
+        if (! os.openedOk()) return {};
+        os.writeFromInputStream (*in, -1);
+    }
+    return tmp;
+   #else
+    return fc.getResult();
+   #endif
+}
+
+static void saveToChosenFile (const juce::FileChooser& fc, const std::function<void (const juce::File&)>& write)
+{
+   #if JUCE_ANDROID
+    const auto url = fc.getURLResult();
+    if (url.isEmpty()) return;
+    if (url.isLocalFile()) { write (url.getLocalFile()); return; }
+    auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("canopy-save.json");
+    tmp.deleteFile();
+    write (tmp);
+    auto out = juce::AndroidDocument::fromDocument (url).createOutputStream();
+    juce::FileInputStream in (tmp);
+    if (out == nullptr || ! in.openedOk())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Save", "Could not write to the chosen location.");
+        return;
+    }
+    out->writeFromInputStream (in, -1);
+    out->flush();
+   #else
+    const auto f = fc.getResult();
+    if (f != juce::File()) write (f.withFileExtension ("json"));
+   #endif
+}
+
 class SetlistTab : public juce::Component, private juce::ListBoxModel
 {
 public:
@@ -593,14 +922,14 @@ public:
         {
             chooser = std::make_unique<juce::FileChooser> ("Save setlist", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Canopy Keys setlist.json"), "*.json");
             chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                                  [this] (const juce::FileChooser& fc) { auto f = fc.getResult(); if (f != juce::File()) p.saveSetlist (f.withFileExtension ("json")); });
+                                  [this] (const juce::FileChooser& fc) { saveToChosenFile (fc, [this] (const juce::File& f) { p.saveSetlist (f); }); });
         });
         mk (load, "Load...", [this]
         {
             chooser = std::make_unique<juce::FileChooser> ("Load setlist", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.json");
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
             {
-                auto f = fc.getResult();
+                auto f = chosenFileToRead (fc);
                 if (f == juce::File()) return;
                 juce::String err;
                 if (! p.loadSetlist (f, err)) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Setlist", err);
@@ -612,7 +941,7 @@ public:
             chooser = std::make_unique<juce::FileChooser> ("Import a Canopy Pads setlist", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.json");
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
             {
-                auto f = fc.getResult();
+                auto f = chosenFileToRead (fc);
                 if (f == juce::File()) return;
                 juce::String report;
                 p.importPadsSetlist (f, report);
@@ -642,8 +971,55 @@ public:
     void listBoxItemClicked (int row, const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) p.goToItem (row); }
     void returnKeyPressed (int row) override { p.goToItem (row); }
 
+    // Phone / tablet-portrait layout. The list is sized so the page fits the screen when it can
+    // (so only the list scrolls); returns the height used.
+    int layoutCompact (int width, int availH, bool apply)
+    {
+        auto put = [apply] (juce::Component& c, juce::Rectangle<int> b) { if (apply) c.setBounds (b); };
+        Rows rows { 10, width - 20, 8 };
+        juce::TextButton* order[] = { &go, &prev, &next, &add, &update, &rename, &remove, &up, &down, &save, &load, &importPads };
+        const int helpH = textHeight (help, rows.w);
+        if (ed.narrowLayout())
+        {
+            const int bh = 40, gridH = 4 * bh + 3 * 6;
+            put (list, rows.next (juce::jmax (160, availH - helpH - gridH - 40), 8));
+            for (int rr = 0; rr < 4; ++rr)
+            {
+                auto row = rows.next (bh);
+                const int bw = (row.getWidth() - 12) / 3;
+                for (int c = 0; c < 3; ++c)
+                {
+                    put (*order[rr * 3 + c], c == 2 ? row : row.removeFromLeft (bw));
+                    if (c < 2) row.removeFromLeft (6);
+                }
+            }
+        }
+        else
+        {
+            const int bh = 38, gridH = 6 * bh + 5 * 6;
+            auto area = rows.next (juce::jmax (gridH, availH - helpH - 32), 8);
+            auto right = area.removeFromRight (juce::jmin (270, area.getWidth() / 2));
+            area.removeFromRight (10);
+            put (list, area);
+            for (int rr = 0; rr < 6; ++rr)
+            {
+                auto row = right.removeFromTop (bh); right.removeFromTop (6);
+                const int bw = (row.getWidth() - 6) / 2;
+                put (*order[rr * 2], row.removeFromLeft (bw)); row.removeFromLeft (6);
+                put (*order[rr * 2 + 1], row);
+            }
+        }
+        put (help, rows.next (helpH));
+        return rows.y + 8;
+    }
+
+    int contentHeight (int width, int availH) { return ed.compactLayout() ? layoutCompact (width, availH, false) : 0; }
+
     void resized() override
     {
+        list.setRowHeight (ed.compactLayout() ? 44 : 30);
+        wrapLabels (ed.compactLayout(), { &help });
+        if (ed.compactLayout()) { layoutCompact (getWidth(), getParentHeight() > 0 ? getParentHeight() : getHeight(), true); return; }
         auto r = getLocalBounds().reduced (14, 10);
         help.setBounds (r.removeFromBottom (44));
         auto right = r.removeFromRight (230);
@@ -676,6 +1052,18 @@ public:
         section (linkH, "CANOPY LINK");
         section (mapH, "FOOTSWITCH / CONTROLLER MAPPINGS");
         section (engH, "ENGINE");
+        section (devH, "AUDIO & MIDI DEVICES");
+        audioBtn.setButtonText ("Audio & MIDI settings...");
+        audioBtn.onClick = [this] { ed.showDeviceSettings(); };
+        btBtn.setButtonText ("Connect Bluetooth MIDI...");
+        btBtn.onClick = [this] { ed.showBluetoothMidi(); };
+        addAndMakeVisible (audioBtn); addAndMakeVisible (btBtn);
+        devText.setText ("USB MIDI keyboards are picked up automatically when you plug them in (use a USB-C OTG adapter or cable). "
+                         "Bluetooth MIDI keyboards: tap Connect Bluetooth MIDI, pair it there, and it will appear as an input. "
+                         "Audio & MIDI settings sets the output and buffer size - the smallest buffer that plays without crackles gives the lowest latency.", juce::dontSendNotification);
+        styleLabel (devText, 11.0f, false, col::muted);
+        addAndMakeVisible (devText);
+        for (juce::Component* c : { (juce::Component*) &devH, (juce::Component*) &audioBtn, (juce::Component*) &btBtn, (juce::Component*) &devText }) c->setVisible (isMobileDevice());
 
         auto noteSlider = [this] (juce::Slider& s, juce::Label& l, const juce::String& text)
         {
@@ -734,6 +1122,11 @@ public:
         voicesL.setText ("Voices per layer", juce::dontSendNotification); styleLabel (voicesL, 12.0f, true, col::muted); addAndMakeVisible (voicesL);
         voicesS.setSliderStyle (juce::Slider::LinearHorizontal); voicesS.setTextBoxStyle (juce::Slider::TextBoxRight, false, 54, 18); addAndMakeVisible (voicesS);
         voicesAtt = std::make_unique<SA> (p.apvts, ID::voices, voicesS);
+        if (isMobileDevice())
+            engText.setText ("SoundFonts stream from storage: only the start of each sample lives in RAM, the rest is read just ahead of playback. Sample cache is the most RAM Keys will use for that; "
+                             "if the Play tab ever shows dropouts, raise it. Render threads spreads voices over CPU cores (2 suits most phones). "
+                             "Master tune shifts every layer (double-tap resets to A=440).", juce::dontSendNotification);
+        else
         engText.setText ("SoundFonts stream from disk: only the start of each sample lives in RAM, the rest is read just ahead of playback. Sample cache is the most RAM Keys will use for that; "
                          "if the Play tab ever shows dropouts, raise it (or lower it if the rest of your Mac is starving). Render threads spreads voices over CPU cores. "
                          "Master tune shifts every layer (double-click resets to A=440). Standalone latency: Options -> smallest buffer your interface handles cleanly (Mac 64-128 samples; Windows: your interface's ASIO driver).", juce::dontSendNotification);
@@ -778,9 +1171,10 @@ public:
         void resized() override
         {
             auto r = getLocalBounds().reduced (0, 2);
+            const bool small = getWidth() < 600;
             clear.setBounds (r.removeFromRight (60)); r.removeFromRight (6);
-            learn.setBounds (r.removeFromRight (150)); r.removeFromRight (10);
-            mapping.setBounds (r.removeFromRight (130));
+            learn.setBounds (r.removeFromRight (small ? 104 : 150)); r.removeFromRight (small ? 6 : 10);
+            mapping.setBounds (r.removeFromRight (small ? 92 : 130));
             name.setBounds (r);
         }
         KeysProcessor& p;
@@ -820,6 +1214,9 @@ public:
            #if JUCE_MAC || JUCE_LINUX
             linkText.setText ("Standalone: Keys publishes a virtual MIDI port called \"Canopy Link\". In Canopy Pads, choose it as a MIDI input. "
                               "Pad-zone notes go there, and when the setlist steps Keys sends CC " + juce::String (kLinkNextCC) + " (next) / CC " + juce::String (kLinkPrevCC) + " (prev) - MIDI-learn those in Pads. In MainStage / a DAW both plugins just hear the same keyboard; Keys' MIDI output carries the same messages.", juce::dontSendNotification);
+           #elif JUCE_ANDROID
+            linkText.setText ("On Android, Canopy Link sends pad-zone notes and setlist steps (CC " + juce::String (kLinkNextCC) + " next / CC " + juce::String (kLinkPrevCC) + " prev) to the MIDI output you pick here - "
+                              "for example a USB or Bluetooth MIDI interface feeding a computer running Canopy Pads.", juce::dontSendNotification);
            #else
             linkText.setText ("Standalone on Windows: install the free loopMIDI, create a port, pick it here, and choose the same port as a MIDI input in Canopy Pads. "
                               "Pad-zone notes go there, and when the setlist steps Keys sends CC " + juce::String (kLinkNextCC) + " (next) / CC " + juce::String (kLinkPrevCC) + " (prev) - MIDI-learn those in Pads. In a DAW both plugins just hear the same keyboard; Keys' MIDI output carries the same messages.", juce::dontSendNotification);
@@ -830,9 +1227,81 @@ public:
                               "Keys' MIDI output also carries the pad-zone notes and CC " + juce::String (kLinkNextCC) + "/" + juce::String (kLinkPrevCC) + " setlist steps if your DAW can route plugin MIDI out.", juce::dontSendNotification);
     }
 
+    // Phone / tablet-portrait layout: one column (two on wide screens), mappings listed in full.
+    int layoutCompact (int width, bool apply)
+    {
+        auto put = [apply] (juce::Component& c, juce::Rectangle<int> b) { if (apply) c.setBounds (b); };
+        const bool twoCol = width >= 900;
+        const int colW = twoCol ? (width - 20 - 16) / 2 : width - 20;
+        Rows rows { 10, colW, 8 };
+        const int lw = 116;
+        auto line = [&] (juce::Label& l, juce::Component& c) { auto ln = rows.next (36, 2); put (l, ln.removeFromLeft (lw)); put (c, ln); };
+        if (devH.isVisible())
+        {
+            put (devH, rows.next (22, 4));
+            auto ln = rows.next (40);
+            const int bw = (ln.getWidth() - 6) / 2;
+            put (audioBtn, ln.removeFromLeft (bw)); ln.removeFromLeft (6);
+            put (btBtn, ln);
+            put (devText, rows.next (textHeight (devText, rows.w), 12));
+        }
+        put (zoneH, rows.next (22, 4));
+        line (padlowL, padlow);
+        line (padhighL, padhigh);
+        put (learnZone, rows.next (40));
+        put (padsilent, rows.next (36, 2));
+        put (zoneText, rows.next (textHeight (zoneText, rows.w), 12));
+
+        put (linkH, rows.next (22, 4));
+        line (fwdL, fwd);
+        if (out.isVisible())
+        {
+            auto ln = rows.next (40);
+            put (outL, ln.removeFromLeft (lw));
+            put (test, ln.removeFromRight (juce::jmin (130, ln.getWidth() / 3))); ln.removeFromRight (6);
+            put (out, ln);
+        }
+        put (linkText, rows.next (textHeight (linkText, rows.w), 12));
+
+        put (engH, rows.next (22, 4));
+        line (tuneL, tuneS);
+        line (bendL, bend);
+        line (voicesL, voicesS);
+        line (cacheL, cacheS);
+        line (threadsL, threadsS);
+        put (engText, rows.next (textHeight (engText, rows.w), 12));
+        const int leftBottom = rows.y;
+
+        if (twoCol) rows = Rows { 10 + colW + 16, colW, 8 };
+        put (mapH, rows.next (22, 4));
+        const int rowH = 42;
+        auto mv = rows.next (rowH * mapRows.size());
+        put (mapView, mv);
+        if (apply)
+        {
+            mapHolder.setSize (mv.getWidth(), rowH * mapRows.size());
+            for (int i = 0; i < mapRows.size(); ++i) mapRows[i]->setBounds (0, i * rowH, mapHolder.getWidth(), rowH);
+        }
+        return juce::jmax (leftBottom, rows.y) + 8;
+    }
+
+    int contentHeight (int width) { return ed.compactLayout() ? layoutCompact (width, false) : 0; }
+
     void resized() override
     {
+        wrapLabels (ed.compactLayout(), { &zoneText, &linkText, &engText, &devText });
+        if (ed.compactLayout()) { layoutCompact (getWidth(), true); return; }
         auto r = getLocalBounds().reduced (14, 10);
+        if (devH.isVisible())
+        {
+            // Tablets in landscape: devices strip across the top.
+            auto d = r.removeFromTop (30);
+            devH.setBounds (d.removeFromLeft (220));
+            audioBtn.setBounds (d.removeFromLeft (200)); d.removeFromLeft (8);
+            btBtn.setBounds (d.removeFromLeft (210));
+            devText.setBounds ({});
+            r.removeFromTop (8);
+        }
         auto leftCol = r.removeFromLeft (470);
         r.removeFromLeft (16);
 
@@ -866,6 +1335,8 @@ public:
 
     KeysEditor& ed;
     KeysProcessor& p;
+    juce::Label devH, devText;
+    juce::TextButton audioBtn, btBtn;
     juce::Label zoneH, linkH, mapH, engH, padlowL, padhighL, zoneText, fwdL, outL, linkText, bendL, voicesL, tuneL, cacheL, threadsL, engText;
     juce::Slider padlow, padhigh, bend, voicesS, tuneS, cacheS, threadsS;
     juce::ToggleButton padsilent;
@@ -888,10 +1359,13 @@ KeysEditor::KeysEditor (KeysProcessor& p) : AudioProcessorEditor (&p), processor
     layers = std::make_unique<LayersTab> (*this);
     setlist = std::make_unique<SetlistTab> (*this);
     midi = std::make_unique<MidiTab> (*this);
+    layersHost = std::make_unique<ScrollHost> (*layers, [this] (int w, int) { return layers->contentHeight (w); });
+    setlistHost = std::make_unique<ScrollHost> (*setlist, [this] (int w, int h) { return setlist->contentHeight (w, h); });
+    midiHost = std::make_unique<ScrollHost> (*midi, [this] (int w, int) { return midi->contentHeight (w); });
     tabs.addTab ("Play", col::bg, play.get(), false);
-    tabs.addTab ("Layers", col::bg, layers.get(), false);
-    tabs.addTab ("Setlist", col::bg, setlist.get(), false);
-    tabs.addTab ("MIDI & Link", col::bg, midi.get(), false);
+    tabs.addTab ("Layers", col::bg, layersHost.get(), false);
+    tabs.addTab ("Setlist", col::bg, setlistHost.get(), false);
+    tabs.addTab (isMobileDevice() ? "MIDI & Setup" : "MIDI & Link", col::bg, midiHost.get(), false);
     tabs.setTabBarDepth (36);
     addAndMakeVisible (tabs);
 
@@ -914,11 +1388,51 @@ KeysEditor::~KeysEditor()
 
 void KeysEditor::paint (juce::Graphics& g) { g.fillAll (col::bg); }
 
-void KeysEditor::resized()
+juce::Rectangle<int> KeysEditor::safeArea() const
 {
     auto r = getLocalBounds();
-    footer.setBounds (r.removeFromBottom (20));
+   #if JUCE_ANDROID || JUCE_IOS
+    // Full-screen on a phone: keep controls out from under the camera cutout, status bar and
+    // gesture bar. Works whether or not the window itself already avoids them.
+    if (isShowing())
+        if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
+        {
+            const auto safeScreen = d->safeAreaInsets.subtractedFrom (d->totalArea);
+            const auto local = getLocalArea (nullptr, safeScreen).getIntersection (r);
+            if (local.getWidth() > 200 && local.getHeight() > 200) r = local;
+        }
+   #endif
+    return r;
+}
+
+void KeysEditor::resized()
+{
+    auto r = safeArea();
+    contentArea = r;
+    const bool compact = compactLayout();
+    footer.setVisible (! compact);
+    if (! compact) footer.setBounds (r.removeFromBottom (20));
+    tabs.setTabBarDepth (compact ? 42 : 36);
     tabs.setBounds (r);
+}
+
+void KeysEditor::showDeviceSettings()
+{
+   #if JucePlugin_Build_Standalone && (JUCE_ANDROID || JUCE_IOS)
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        holder->showAudioSettingsDialog();
+   #endif
+}
+
+void KeysEditor::showBluetoothMidi()
+{
+   #if JUCE_ANDROID || JUCE_IOS
+    if (juce::BluetoothMidiDevicePairingDialogue::isAvailable())
+        juce::BluetoothMidiDevicePairingDialogue::open();
+    else
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Bluetooth MIDI",
+                                                "Bluetooth MIDI isn't available on this device (or Bluetooth is switched off).");
+   #endif
 }
 
 void KeysEditor::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -931,6 +1445,26 @@ void KeysEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void KeysEditor::timerCallback()
 {
+   #if JUCE_ANDROID || JUCE_IOS
+    if (safeArea() != contentArea) resized();
+   #endif
+   #if JucePlugin_Build_Standalone && (JUCE_ANDROID || JUCE_IOS)
+    // Phones kill background apps without asking them to quit, so the standalone wrapper's
+    // save-on-quit isn't enough: save the rack every few seconds whenever it has changed.
+    if (++autosaveTicks >= 48)
+    {
+        autosaveTicks = 0;
+        juce::MemoryBlock mb;
+        processor.getStateInformation (mb);
+        const int h = mb.toBase64Encoding().hashCode();
+        if (h != lastSavedHash)
+            if (auto* holder = juce::StandalonePluginHolder::getInstance())
+            {
+                holder->savePluginState();
+                lastSavedHash = h;
+            }
+    }
+   #endif
     play->tick();
     // Learn buttons change state from the audio thread; keep the labels honest.
     static int slow = 0;
@@ -968,9 +1502,9 @@ void KeysEditor::filesDropped (const juce::StringArray& files, int x, int y)
     // Dropped on a rack row in the Play tab? Put the first file there.
     if (tabs.getCurrentTabIndex() == 0)
     {
-        auto local = play->getLocalPoint (this, juce::Point<int> (x, y));
+        const auto screen = localPointToGlobal (juce::Point<int> (x, y));
         for (int i = 0; i < play->strips.size(); ++i)
-            if (play->strips[i]->getBounds().contains (local))
+            if (play->strips[i]->isShowing() && play->strips[i]->getScreenBounds().contains (screen))
             {
                 processor.loadLayerFile (i, sf2[0]);
                 sf2.remove (0);
@@ -987,6 +1521,48 @@ void KeysEditor::filesDropped (const juce::StringArray& files, int x, int y)
 
 void KeysEditor::chooseSoundFont (int layerIndex)
 {
+   #if JUCE_ANDROID
+    // Android hands apps content:// links, not file paths, and the streaming engine needs a real
+    // file it can seek in. So SoundFonts are imported once into the app's own storage; after that
+    // they load instantly from this menu.
+    juce::PopupMenu m;
+    m.addSectionHeader (layerIndex >= 0 ? "SoundFont for layer " + juce::String (layerIndex + 1) : "Add SoundFonts");
+    m.addItem ("Import from phone storage...", [this, layerIndex] { importFromDevice (layerIndex); });
+    const auto imported = processor.importedSoundFonts();
+    if (! imported.isEmpty())
+    {
+        m.addSeparator();
+        m.addSectionHeader ("Imported");
+        for (const auto& f : imported)
+        {
+            const juce::String label = f.getFileName() + "   (" + juce::File::descriptionOfSizeInBytes (f.getSize()) + ")";
+            m.addItem (label, [this, layerIndex, f]
+            {
+                if (layerIndex >= 0) processor.loadLayerFile (layerIndex, f);
+                else processor.loadLayerFiles ({ f });
+            });
+        }
+        juce::PopupMenu del;
+        for (const auto& f : imported)
+            del.addItem (f.getFileName(), [this, f]
+            {
+                if (processor.isSoundFontInUse (f))
+                {
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "In use",
+                                                            f.getFileName() + " is loaded on a layer. Clear that layer first, then delete it.");
+                    return;
+                }
+                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Delete imported SoundFont",
+                                                    "Remove " + f.getFileName() + " from Canopy Keys? (The original on your phone is not touched.)",
+                                                    "Delete", "Cancel", nullptr,
+                                                    juce::ModalCallbackFunction::create ([this, f] (int ok) { if (ok == 1) { f.deleteFile(); processor.stateChanged.sendChangeMessage(); } }));
+            });
+        m.addSeparator();
+        m.addSubMenu ("Delete an imported SoundFont", del);
+    }
+    m.showMenuAsync (juce::PopupMenu::Options().withParentComponent (this).withMinimumWidth (juce::jmin (getWidth() - 40, 360)));
+    return;
+   #endif
     chooser = std::make_unique<juce::FileChooser> (layerIndex >= 0 ? "Choose a SoundFont for layer " + juce::String (layerIndex + 1) : "Add SoundFonts",
                                                    processor.lastSoundFontFolder(), "*.sf2;*.SF2;*.sf3;*.SF3");
     int mode = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
@@ -997,6 +1573,19 @@ void KeysEditor::chooseSoundFont (int layerIndex)
         if (files.isEmpty()) return;
         if (layerIndex >= 0) processor.loadLayerFile (layerIndex, files[0]);
         else processor.loadLayerFiles (files);
+    });
+}
+
+void KeysEditor::importFromDevice (int layerIndex)
+{
+    // "*" because Android has no MIME type for .sf2/.sf3; the processor checks the extension.
+    chooser = std::make_unique<juce::FileChooser> (layerIndex >= 0 ? "Choose a SoundFont for layer " + juce::String (layerIndex + 1) : "Choose SoundFonts", juce::File(), "*");
+    int mode = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+    if (layerIndex < 0) mode |= juce::FileBrowserComponent::canSelectMultipleItems;
+    chooser->launchAsync (mode, [this, layerIndex] (const juce::FileChooser& fc)
+    {
+        const auto urls = fc.getURLResults();
+        if (! urls.isEmpty()) processor.importSoundFonts (urls, layerIndex);
     });
 }
 
