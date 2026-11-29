@@ -88,6 +88,15 @@ public:
     bool isLayerLoaded (int index) const { return rack.peek (index) != nullptr; }
     int  firstEmptyLayer() const;
     juce::File lastSoundFontFolder() const;
+
+    // Android: the system picker gives content:// links, but streaming needs a seekable file, so
+    // picked SoundFonts are copied once into app storage (background thread) and then loaded.
+    // layerIndex < 0 fills empty layers. importStatus() is "" when idle, else progress text.
+    void importSoundFonts (const juce::Array<juce::URL>& urls, int layerIndex);
+    juce::String importStatus() const;
+    static juce::File importedSoundFontFolder();
+    juce::Array<juce::File> importedSoundFonts() const;        // sorted by name
+    bool isSoundFontInUse (const juce::File& f) const;
     void setLastSoundFontFolder (const juce::File&);
 
     // ---- Streaming stats (any thread)
@@ -182,6 +191,9 @@ private:
 
     // loading
     juce::ThreadPool loader { 2 };
+    juce::ThreadPool importer { 1 };
+    mutable juce::CriticalSection importLock;
+    juce::String importText;
     juce::CriticalSection resultLock;
     std::vector<LoadResult> results;          // produced by loader threads
     std::vector<LoadResult> waiting;          // message thread: could not post yet (swap in flight)
