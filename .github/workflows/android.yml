@@ -7,7 +7,6 @@ on:
     branches: [android-port]
   workflow_dispatch:
   workflow_call:
-  workflow_call:
     outputs: {}
 
 jobs:
