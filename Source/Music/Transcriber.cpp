@@ -217,7 +217,15 @@ bool Transcriber::transcribe (const juce::File& audio, const juce::File& model, 
     whisper_log_set ([] (ggml_log_level, const char*, void*) {}, nullptr);
     auto cp = whisper_context_default_params();
    #if JUCE_MAC && JUCE_ARM
-    cp.use_gpu = true;    // falls back to the processor by itself
+    // Falls back to the processor by itself if the graphics chip can't be used - and if a run ever
+    // took the app down with it, the marker is still there next time and we stay on the processor.
+    cp.use_gpu = ! appSettings().getBoolValue ("graphicsListening", false);
+    struct Marker
+    {
+        bool on;
+        explicit Marker (bool b) : on (b) { if (on) { appSettings().setValue ("graphicsListening", true); appSettings().saveIfNeeded(); } }
+        ~Marker() { if (on) { appSettings().setValue ("graphicsListening", false); appSettings().saveIfNeeded(); } }
+    } marker (cp.use_gpu);
    #else
     cp.use_gpu = false;
    #endif

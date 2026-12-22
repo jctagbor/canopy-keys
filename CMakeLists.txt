@@ -62,6 +62,7 @@ juce_add_plugin(CanopyKeys
     BUNDLE_ID "com.tagboraudio.canopykeys"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
+    PLIST_TO_MERGE "<plist><dict><key>NSCameraUseContinuityCameraDeviceType</key><true/></dict></plist>"
     CAMERA_PERMISSION_ENABLED TRUE
     CAMERA_PERMISSION_TEXT "Canopy Keys shows your face and hands in the tutorial videos you record. Videos stay on this computer."
     MICROPHONE_PERMISSION_ENABLED TRUE

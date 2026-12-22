@@ -1,4 +1,4 @@
-**Canopy Keys 1.4.1** — SoundFont instrument rack for live keys players, by John Carl Tagbor.
+**Canopy Keys 1.5.0** — SoundFont instrument rack for live keys players, by John Carl Tagbor.
 
 **Download:**
 - `…-mac.dmg` — Apple Silicon + Intel, macOS 11+. Standalone app + AU (MainStage / Logic) + VST3.
@@ -9,7 +9,14 @@
 >
 > Android: open the .apk on the phone (from Files / Downloads) and allow "Install unknown apps" for that app when asked. If an older Canopy Keys build won't update with "App not installed", uninstall it first.
 
-**1.4.1:** the display above the keyboard now answers every key: single notes and pairs show as note names (C4, C4 E4) in green, and turn into the chord name once you add enough notes.
+**1.5.0: sing it, film it**
+- **Lyrics from your singing.** Turn on a microphone, record, press *Write my words*: the words appear with each chord over the syllable you played it on, ready to correct and print. Listening happens on your own computer. (Mac, Windows)
+- **Studio tab.** Face camera, hands camera, on-screen keyboard and chord names in one video, with your keys and your voice. (Mac, Windows)
+- **Notes as well as chords.** Single notes and pairs show by name; switch between *Notes* and *Chords* next to the display. *Show melody* puts the tune on a song's timeline.
+- **Updates from inside the app.** A gold Update button appears when there's a new version.
+- **Songs folder.** Keep songs wherever you like. If your computer blocks the Music folder, the app uses its own folder automatically.
+- **Less crackling.** The Play tab shows the processor load, and offers a safer buffer with one click when the computer can't keep up.
+
 **1.4.1:** fixes "Couldn't save in C:\Users..." on PCs where Windows blocks new apps from the Music folder. Recordings and songs are then kept in the app's own data folder automatically.
 
 **1.4.0: see your chords, record, write, print**

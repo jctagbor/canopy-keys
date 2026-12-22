@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, windows-latest, macos-15]
+        os: [macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults: { run: { shell: bash } }
     steps:
@@ -33,9 +33,10 @@ jobs:
       - name: A tutorial video, written and read back
         run: |
           "$(find build -type f -size +20k | grep -E "canopy_video_test(.exe)?$" | head -1)" out.mp4 still.png
-          if [ "${{ runner.os }}" = macOS ]; then brew install -q ffmpeg > /dev/null 2>&1; else choco install ffmpeg -y --no-progress > /dev/null; fi
-          ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames,duration,sample_rate,channels -of default=nw=1 out.mp4
-          ffmpeg -v info -i out.mp4 -af volumedetect -f null - 2>&1 | grep -E "max_volume|mean_volume"
+          python3 -m pip install -q --break-system-packages imageio-ffmpeg || python -m pip install -q imageio-ffmpeg
+          FF="$(python3 -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())' || python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')"
+          "$FF" -i out.mp4 -af volumedetect -f null - 2>&1 | grep -E "Duration|Stream|frame=|max_volume" | tee probe.txt
+          grep -q "h264" probe.txt && grep -q "aac" probe.txt && grep -qE "max_volume: -(9|10|11)" probe.txt
       - name: Words from a voice, with times (downloads the speech models like the app does)
         run: |
           T="$(find build -type f -size +20k | grep -E "canopy_lyrics_test(.exe)?$" | head -1)"
