@@ -5,6 +5,8 @@
 #include <JuceHeader.h>
 #include "Engine/LayerRack.h"
 #include "Music/Recorder.h"
+#include "Music/MicRecorder.h"
+#include "Music/Transcriber.h"
 #include <atomic>
 #include <array>
 #include <memory>
@@ -111,6 +113,8 @@ public:
     std::atomic<bool>  sustainHeld { false };
     std::atomic<int>   lastNoteIn { -1 };
     std::atomic<bool>  linkActive { false };
+    std::atomic<int>   lateBlocks { 0 };               // blocks that took too long to compute: these crackle
+    std::atomic<float> audioLoad { 0.0f };             // share of the time available that is being used, 0..1
 
     // ---- MIDI learn
     MidiMapping mappings[(int) MidiAction::Count];
@@ -147,6 +151,14 @@ public:
 
     // ---- Chords, recording and replay (message thread)
     Recorder recorder;
+    MicRecorder mic;
+    Transcriber transcriber;
+    bool showNotes() const;                            // display single notes too, or chords only
+    void setShowNotes (bool on);
+    void writeLyrics (const juce::File& songFolder);   // listens to that song's voice recording (downloads the model first if needed)
+    juce::File lyricsReady;                            // song whose words were just written
+    juce::String lyricsProblem;
+    static const SpeechModel& speechModel();
     void pumpRecorder();                               // timer + editor: feeds the live chord display
     juce::String liveChordName() const;                // "" until something has been played
     juce::String liveNotesName() const;                // "C4" or "C4  E4" when the keys struck aren't a chord, else ""
@@ -156,7 +168,7 @@ public:
     void stopRecording();                              // analyses the chords, saves the song, sets lastSong
     juce::File lastSong;                               // folder of the newest recording this session
     NoteSet replayNotes;                               // lit on the keyboard while a recording plays back
-    juce::String replayChord;
+    juce::String replayChord, replayLyric;
 
     // ---- Misc
     juce::ValueTree uiState() { return apvts.state.getOrCreateChildWithName ("ui", nullptr); }

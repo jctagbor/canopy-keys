@@ -68,6 +68,10 @@ struct TimedChord  { double time, end; Chord chord; };
 // The chords played in a performance, in order. Notes in [ignoreLow, ignoreHigh] (the Pads zone) are skipped.
 std::vector<TimedChord> chordTimeline (const std::vector<PlayedEvent>& events, double length, int ignoreLow = -1, int ignoreHigh = -1);
 
+// The tune: the top line of single notes, without notes that were struck as part of a chord.
+struct MelodyNote { double time; int note; };
+std::vector<MelodyNote> melodyTimeline (const std::vector<PlayedEvent>& events, int ignoreLow = -1, int ignoreHigh = -1);
+
 struct Key { int tonic = -1; bool minor = false; };
 Key detectKey (const std::vector<TimedChord>& chords);
 Spelling spellingForKey (const Key& k);

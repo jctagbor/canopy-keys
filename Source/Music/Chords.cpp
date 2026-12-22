@@ -319,6 +319,35 @@ std::vector<TimedChord> chordTimeline (const std::vector<PlayedEvent>& events, d
     return out;
 }
 
+std::vector<MelodyNote> melodyTimeline (const std::vector<PlayedEvent>& events, int ignoreLow, int ignoreHigh)
+{
+    std::vector<MelodyNote> out;
+    NoteSet held;
+    for (size_t i = 0; i < events.size();)
+    {
+        const auto& e = events[i];
+        const int type = e.status & 0xf0;
+        const bool skip = e.data1 >= ignoreLow && e.data1 <= ignoreHigh;
+        if ((type == 0x80 || (type == 0x90 && e.data2 == 0))) { held.reset (e.data1 & 127); ++i; continue; }
+        if (type != 0x90 || skip) { ++i; continue; }
+        // Everything struck within 60 ms counts as one move of the hand.
+        int count = 0, top = -1;
+        size_t j = i;
+        for (; j < events.size() && events[j].time - e.time < 0.06; ++j)
+        {
+            const auto& f = events[j];
+            const int t = f.status & 0xf0;
+            if (t == 0x90 && f.data2 > 0 && ! (f.data1 >= ignoreLow && f.data1 <= ignoreHigh)) { ++count; top = std::max (top, (int) f.data1); held.set (f.data1 & 127); }
+            else if (t == 0x80 || t == 0x90) held.reset (f.data1 & 127);
+        }
+        bool highest = true;
+        for (int n = top + 1; n < 128; ++n) highest = highest && ! held[(size_t) n];
+        if (count <= 2 && highest) out.push_back ({ e.time, top });
+        i = j;
+    }
+    return out;
+}
+
 Key detectKey (const std::vector<TimedChord>& chords)
 {
     Key best;

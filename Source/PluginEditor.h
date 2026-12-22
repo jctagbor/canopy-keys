@@ -5,6 +5,7 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "LookAndFeel.h"
+#include "Music/Updater.h"
 
 namespace canopy
 {
@@ -36,6 +37,7 @@ public:
     void chooseSoundFont (int layerIndex);        // async file chooser -> loads into layer
     void showSongs();                             // Songs tab, on the newest recording
     void showTab (int index);
+    void checkForUpdate (bool askedByUser);
     void showSongPage();                          // Songs tab, printed-page view
     bool canGoFullScreen() const;
     bool isFullScreen() const;
@@ -59,7 +61,10 @@ private:
     int autosaveTicks = 0, lastSavedHash = 0;
 
     juce::Component root;                         // everything, scaled up on big windows
-    juce::TextButton fullScreen;
+    void installUpdate();
+    juce::TextButton fullScreen, update;
+    Updater updater;
+    Release available;
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
     std::unique_ptr<PlayTab> play;
     std::unique_ptr<LayersTab> layers;

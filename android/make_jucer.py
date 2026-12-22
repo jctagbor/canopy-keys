@@ -28,8 +28,8 @@ def fid(name):
 
 engine = ["SoundFont.cpp", "Sf3Decompress.cpp", "stb_vorbis.c", "SampleStore.cpp", "RenderPool.cpp", "LayerRack.cpp"]
 engine_h = sorted(f for f in os.listdir(os.path.join(root, "Source", "Engine")) if f.endswith(".h"))
-music = ["Chords.cpp", "Song.cpp", "Recorder.cpp"]
-music_h = ["Chords.h", "Song.h", "Recorder.h"]
+music = ["Chords.cpp", "Song.cpp", "Recorder.cpp", "Lyrics.cpp", "AppSettings.cpp", "MicRecorder.cpp", "Transcriber.cpp", "Updater.cpp"]
+music_h = ["Chords.h", "Song.h", "Recorder.h", "Lyrics.h", "AppSettings.h", "MicRecorder.h", "Transcriber.h", "Updater.h"]
 app = ["PluginProcessor.cpp", "PluginEditor.cpp"]
 app_h = ["PluginProcessor.h", "PluginEditor.h", "LookAndFeel.h", "SongsTab.h"]
 
@@ -63,7 +63,7 @@ files.append(file_el(icon_small, compile_=False))
 files.append('      </GROUP>')
 
 modules = ["juce_audio_basics", "juce_audio_devices", "juce_audio_formats", "juce_audio_plugin_client",
-           "juce_audio_processors", "juce_audio_utils", "juce_core", "juce_data_structures", "juce_dsp",
+           "juce_audio_processors", "juce_audio_utils", "juce_core", "juce_cryptography", "juce_data_structures", "juce_dsp",
            "juce_events", "juce_graphics", "juce_gui_basics", "juce_gui_extra"]
 mod_path = rel(os.path.join(juce, "modules"))
 
@@ -100,7 +100,7 @@ xml = f'''<?xml version="1.0" encoding="UTF-8"?>
                    androidMinimumSDK="26" androidTargetSDK="34" androidVersionCode="{version_code}"
                    androidScreenOrientation="unspecified"
                    androidBluetoothNeeded="1" androidBluetoothScanNeeded="1" androidBluetoothConnectNeeded="1"
-                   androidMicNeeded="0" androidInternetNeeded="0" androidExternalReadNeeded="0" androidExternalWriteNeeded="0"
+                   androidMicNeeded="0" androidInternetNeeded="1" androidExternalReadNeeded="0" androidExternalWriteNeeded="0"
                    androidCameraNeeded="0" androidEnableContentSharing="1" extraLinkerFlags="{linker}"{signing}>
       <CONFIGURATIONS>
         <CONFIGURATION name="Debug" isDebug="1" androidArchitectures="arm64-v8a"/>

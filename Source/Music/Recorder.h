@@ -25,7 +25,9 @@ public:
     bool start (juce::String& error);
     bool stop (Song& out);                                      // false if nothing was being recorded
     bool isRecording() const { return recording; }
+    juce::File songFolder() const { return song.folder; }
     bool interrupted() const { return lost.load(); }            // the sample rate changed under us
+    double startedMs() const { return firstMs.load(); }         // Time::getMillisecondCounterHiRes at 0:00 of the recording
     double recordedSeconds() const;
     bool diskFellBehind() const { return overflow.load(); }
 
@@ -34,11 +36,12 @@ public:
     int ignoreLow = -1, ignoreHigh = -1;                        // Pads zone, not part of chords
     void resetLive() { live.reset(); }
 
-    bool play (const juce::File& audio, double from);
+    bool play (const juce::File& audio, const juce::File& vocal, double from);   // vocal may not exist
+    void setBalance (float keysGain, float voiceGain) { transport.setGain (keysGain); voice.setGain (voiceGain); }
     void stopPlayback();
     bool isPlaying() const { return playing; }
     double position() const { return transport.getCurrentPosition(); }
-    void seek (double seconds) { transport.setPosition (seconds); }
+    void seek (double seconds) { transport.setPosition (seconds); voice.setPosition (seconds); }
     bool playbackFinished() const { return playing && transport.hasStreamFinished(); }
 
 private:
@@ -53,14 +56,15 @@ private:
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
     juce::AudioFormatWriter::ThreadedWriter* active = nullptr;  // guarded by writerLock
     std::atomic<juce::int64> written { 0 };
+    std::atomic<double> firstMs { -1.0 };
     std::atomic<bool> overflow { false }, lost { false };
     bool recording = false;
     double recordRate = 48000.0;
     Song song;
 
     juce::AudioFormatManager formats;
-    std::unique_ptr<juce::AudioFormatReaderSource> source;
-    juce::AudioTransportSource transport;
+    std::unique_ptr<juce::AudioFormatReaderSource> source, voiceSource;
+    juce::AudioTransportSource transport, voice;
     juce::AudioBuffer<float> scratch;
     std::atomic<bool> mixing { false };
     bool playing = false;

@@ -2,7 +2,8 @@
 // Copyright (c) 2026 John Carl Tagbor (Tagbor Audio). MIT License.
 
 #include "PluginEditor.h"
-#if JucePlugin_Build_Standalone && (JUCE_ANDROID || JUCE_IOS)
+#include "Music/AppSettings.h"
+#if JucePlugin_Build_Standalone
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #endif
 
@@ -351,7 +352,17 @@ public:
         spell.setTooltip ("How black keys are named: automatic, sharps or flats");
         spell.onClick = [this] { p.setSpelling ((Spelling) (((int) p.spelling() + 1) % 3)); tick(); };
         addAndMakeVisible (spell);
+        mode.setTooltip ("Notes + chords shows every key you play; Chords shows chord names only");
+        mode.onClick = [this] { p.setShowNotes (! p.showNotes()); tick(); };
+        addAndMakeVisible (mode);
+        micButton.setTooltip ("Choose a microphone to record your singing with the keys");
+        micButton.onClick = [this] { micMenu(); };
+        addChildComponent (micButton);
+        micButton.setVisible (! isMobileDevice());
         setMouseClickGrabsKeyboardFocus (false);
+        const auto saved = appSettings().getValue ("mic");
+        if (saved.isNotEmpty() && ! isMobileDevice() && ! p.mic.isOn() && juce::JUCEApplicationBase::isStandaloneApp())
+            juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<ChordBar> (this), saved] { if (safe != nullptr) safe->p.mic.choose (saved, {}); });
         startTimerHz (30);
         tick();
     }
@@ -363,7 +374,13 @@ public:
         g.fillRoundedRectangle (r, 8.0f);
         g.setColour (p.recorder.isRecording() ? col::danger : lit ? col::accent : col::line);
         g.drawRoundedRectangle (r, 8.0f, p.recorder.isRecording() || lit ? 2.0f : 1.0f);
-        const auto area = textArea;
+        auto area = textArea;
+        if (micLevel > 0.0f)
+        {
+            auto m = micButton.getBounds().toFloat().removeFromBottom (3.0f).translated (0.0f, 4.0f);
+            g.setColour (micLevel > 0.95f ? col::danger : col::accent);
+            g.fillRoundedRectangle (m.withWidth (m.getWidth() * juce::jlimit (0.02f, 1.0f, std::sqrt (micLevel))), 1.5f);
+        }
         if (chord.isEmpty())
         {
             g.setColour (col::muted);
@@ -372,6 +389,14 @@ public:
                                                : "Play and the note or chord shows here.  Drop .sf2 / .sf3 files anywhere on this window.\nGold keys = Canopy Pads zone (silent here, handed to Pads).",
                               area, juce::Justification::centred, 3, 0.8f);
             return;
+        }
+        const bool withWords = lyric.isNotEmpty();
+        const auto words = withWords ? area.removeFromBottom (area.getHeight() * 2 / 5) : juce::Rectangle<int>();
+        if (withWords)
+        {
+            g.setColour (col::gold);
+            g.setFont (font (juce::jmin (22.0f, (float) words.getHeight() * 0.8f), true));
+            g.drawFittedText (lyric, words, juce::Justification::centred, 1, 0.5f);
         }
         const float big = juce::jmin ((float) area.getHeight() * 0.86f, 64.0f) * (notesOnly ? 0.8f : 1.0f);
         const float w = juce::GlyphArrangement::getStringWidth (font (big, true), chord);
@@ -389,7 +414,19 @@ public:
         const int side = narrow ? 92 : 214;
         auto right = r.removeFromRight (side);
         auto left = r.removeFromLeft (narrow ? 52 : side);
-        spell.setBounds (left.removeFromLeft (narrow ? 48 : 64).withSizeKeepingCentre (narrow ? 48 : 64, juce::jmin (30, bh)));
+        if (narrow)
+        {
+            auto two = left.removeFromLeft (48).withSizeKeepingCentre (48, juce::jmin (getHeight() - 8, 68));
+            mode.setBounds (two.removeFromTop (two.getHeight() / 2 - 2)); two.removeFromTop (4);
+            spell.setBounds (two);
+        }
+        else
+        {
+            const int h = juce::jmin (30, bh);
+            spell.setBounds (left.removeFromLeft (50).withSizeKeepingCentre (50, h)); left.removeFromLeft (4);
+            mode.setBounds (left.removeFromLeft (84).withSizeKeepingCentre (84, h)); left.removeFromLeft (4);
+            micButton.setBounds (left.withSizeKeepingCentre (left.getWidth(), h));
+        }
         if (narrow)
         {
             auto col = right.withSizeKeepingCentre (side, juce::jmin (getHeight() - 8, open.isVisible() ? 74 : bh));
@@ -406,10 +443,41 @@ public:
     }
 
 private:
+    void micMenu()
+    {
+        if (p.recorder.isRecording()) return;
+        juce::PopupMenu m;
+        m.addSectionHeader ("Record my voice with");
+        juce::Component::SafePointer<ChordBar> safe (this);
+        auto pick = [safe] (const juce::String& n)
+        {
+            if (safe == nullptr) return;
+            appSettings().setValue ("mic", n);
+            safe->p.mic.choose (n, [] (const juce::String& err) { if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Microphone", err); });
+        };
+        m.addItem ("No microphone", true, ! p.mic.isOn(), [pick] { pick ({}); });
+        for (const auto& n : MicRecorder::inputs()) m.addItem (n, true, p.mic.chosen() == n, [pick, n] { pick (n); });
+        m.addSeparator();
+        m.addItem ("Tip: wear headphones, so the mic hears you and not the keys", false, false, {});
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&micButton));
+    }
+
     void timerCallback() override { tick(); }
     void tick()
     {
         p.pumpRecorder();
+        const juce::String modeText = p.showNotes() ? (getWidth() < 560 ? "Notes" : "Notes") : juce::String ("Chords");
+        if (mode.getButtonText() != modeText) mode.setButtonText (modeText);
+        const juce::String micText = p.mic.isOn() ? "Mic on" : "Mic off";
+        if (micButton.getButtonText() != micText)
+        {
+            micButton.setButtonText (micText);
+            micButton.setColour (juce::TextButton::textColourOffId, p.mic.isOn() ? col::accent : col::muted);
+        }
+        const float lv = p.mic.isOn() ? juce::jmax (p.mic.level(), micLevel * 0.85f) : 0.0f;
+        if (std::abs (lv - micLevel) > 0.004f) { micLevel = lv; repaint (micButton.getBounds().expanded (0, 6)); }
+        const auto nowLyric = p.recorder.isPlaying() ? p.replayLyric : juce::String();
+        if (nowLyric != lyric) { lyric = nowLyric; repaint(); }
         const bool rec = p.recorder.isRecording(), replay = p.recorder.isPlaying();
         const bool showReplay = replay && p.replayChord.isNotEmpty();
         const auto loose = showReplay ? juce::String() : p.liveNotesName();
@@ -431,8 +499,9 @@ private:
 
     KeysEditor& ed;
     KeysProcessor& p;
-    juce::TextButton record, open, spell;
-    juce::String chord;
+    juce::TextButton record, open, spell, mode, micButton;
+    juce::String chord, lyric;
+    float micLevel = 0.0f;
     bool lit = false, wasRec = false, notesOnly = false;
     juce::Rectangle<int> textArea;
 };
@@ -492,6 +561,11 @@ public:
         addAndMakeVisible (keyboard);
         keyboard.setScrollButtonWidth (28);
         addAndMakeVisible (chordBar);
+        fixCrackles.setButtonText ("Crackling? Click for a safer buffer");
+        fixCrackles.setColour (juce::TextButton::buttonColourId, col::gold);
+        fixCrackles.setColour (juce::TextButton::textColourOffId, col::bg);
+        fixCrackles.onClick = [this] { raiseBuffer(); };
+        addChildComponent (fixCrackles);
     }
 
     void refresh()
@@ -507,7 +581,8 @@ public:
         const double sr = p.currentSampleRate();
         const int bs = p.currentBlockSize();
         latency.setText (juce::String (bs) + " samples @ " + juce::String (sr / 1000.0, 1) + " kHz  =  " + juce::String (1000.0 * bs / juce::jmax (1.0, sr), 1) + " ms", juce::dontSendNotification);
-        voices.setText (juce::String (p.activeVoices.load()) + " voices  -  " + juce::String (p.rack.renderThreads()) + (p.rack.renderThreads() == 1 ? " core" : " cores"), juce::dontSendNotification);
+        voices.setText (juce::String (p.activeVoices.load()) + " voices  -  " + juce::String (p.rack.renderThreads()) + (p.rack.renderThreads() == 1 ? " core" : " cores") + "  -  load " + juce::String (juce::roundToInt (100.0f * juce::jmin (1.0f, p.audioLoad.load()))) + "%", juce::dontSendNotification);
+        watchForCrackles();
         const unsigned misses = KeysProcessor::streamingMisses();
         stream.setText ("Streaming: " + juce::String (KeysProcessor::streamingResidentBytes() / 1048576) + " MB in RAM of " + juce::String (KeysProcessor::streamingBudgetBytes() / 1048576) + " MB cache  -  "
                         + (misses == 0 ? juce::String ("no dropouts") : juce::String (misses) + " dropout" + (misses == 1 ? "" : "s")), juce::dontSendNotification);
@@ -518,6 +593,39 @@ public:
         if (p.replayNotes != shownReplay) { shownReplay = p.replayNotes; keyboard.repaint(); }
         const float pk = p.outputPeak.load();
         if (std::abs (pk - lastPeak) > 0.01f) { lastPeak = pk; repaint (meter); }
+    }
+
+    // Blocks that miss their deadline are heard as crackles. When they keep coming, say so and offer the fix.
+    void watchForCrackles()
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        const int late = p.lateBlocks.load();
+        if (now - lateSince > 10000) { lateBase = late; lateSince = now; }
+        if (late - lateBase >= 4) { crackleUntil = now + 30000; lateBase = late; }
+        const bool show = now < crackleUntil;
+        if (show != fixCrackles.isVisible()) { fixCrackles.setVisible (show); voices.setVisible (! show); }
+    }
+
+    void raiseBuffer()
+    {
+        crackleUntil = 0;
+       #if JucePlugin_Build_Standalone
+        if (auto* holder = juce::JUCEApplicationBase::isStandaloneApp() ? juce::StandalonePluginHolder::getInstance() : nullptr)
+        {
+            auto setup = holder->deviceManager.getAudioDeviceSetup();
+            if (auto* d = holder->deviceManager.getCurrentAudioDevice())
+                for (int size : d->getAvailableBufferSizes())
+                    if (size > d->getCurrentBufferSizeSamples())
+                    {
+                        setup.bufferSize = size;
+                        const auto err = holder->deviceManager.setAudioDeviceSetup (setup, true);
+                        if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Audio", err);
+                        return;
+                    }
+        }
+       #endif
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Crackling",
+                                                "The computer can't keep up at this buffer size. Choose a bigger buffer in your audio settings, or lower Voices per layer in the MIDI & Link tab.");
     }
 
     void paint (juce::Graphics& g) override
@@ -531,6 +639,13 @@ public:
     }
 
     void resized() override
+    {
+        layoutAll();
+        fixCrackles.setBounds (voices.getBounds().withTrimmedLeft (juce::jmax (0, voices.getWidth() - 260)));
+        fixCrackles.toFront (false);
+    }
+
+    void layoutAll()
     {
         const bool compact = ed.compactLayout(), narrow = ed.narrowLayout();
         settings.setVisible (isMobileDevice());
@@ -662,6 +777,9 @@ public:
     ChordBar chordBar;
     ZoneKeyboard keyboard;
     NoteSet shownReplay;
+    juce::TextButton fixCrackles;
+    juce::uint32 lateSince = 0, crackleUntil = 0;
+    int lateBase = 0;
     bool keyboardPlaced = false;
     bool importShown = false;
     juce::Rectangle<int> meter;
@@ -1249,6 +1367,10 @@ public:
         styleLabel (engText, 11.0f, false, col::muted);
         addAndMakeVisible (engText);
 
+        updateBtn.setButtonText ("Check for updates");
+        updateBtn.onClick = [this] { ed.checkForUpdate (true); };
+        addAndMakeVisible (updateBtn);
+
         for (int a = 0; a < (int) MidiAction::Count; ++a)
         {
             auto* row = new MapRow (p, (MidiAction) a, [this] { refresh(); });
@@ -1386,6 +1508,7 @@ public:
         line (cacheL, cacheS);
         line (threadsL, threadsS);
         put (engText, rows.next (textHeight (engText, rows.w), 12));
+        put (updateBtn, rows.next (40));
         const int leftBottom = rows.y;
 
         if (twoCol) rows = Rows { 10 + colW + 16, colW, 8 };
@@ -1434,7 +1557,11 @@ public:
         linkText.setBounds (leftCol.removeFromTop (74));
         leftCol.removeFromTop (10);
 
-        engH.setBounds (leftCol.removeFromTop (22));
+        {
+            auto h = leftCol.removeFromTop (26);
+            updateBtn.setBounds (h.removeFromRight (160));
+            engH.setBounds (h);
+        }
         line = leftCol.removeFromTop (26); tuneL.setBounds (line.removeFromLeft (110)); tuneS.setBounds (line);
         line = leftCol.removeFromTop (26); bendL.setBounds (line.removeFromLeft (110)); bend.setBounds (line);
         line = leftCol.removeFromTop (26); voicesL.setBounds (line.removeFromLeft (110)); voicesS.setBounds (line);
@@ -1452,7 +1579,7 @@ public:
     KeysEditor& ed;
     KeysProcessor& p;
     juce::Label devH, devText;
-    juce::TextButton audioBtn, btBtn;
+    juce::TextButton audioBtn, btBtn, updateBtn;
     juce::Label zoneH, linkH, mapH, engH, padlowL, padhighL, zoneText, fwdL, outL, linkText, bendL, voicesL, tuneL, cacheL, threadsL, engText;
     juce::Slider padlow, padhigh, bend, voicesS, tuneS, cacheS, threadsS;
     juce::ToggleButton padsilent;
@@ -1499,6 +1626,19 @@ KeysEditor::KeysEditor (KeysProcessor& p) : AudioProcessorEditor (&p), processor
     fullScreen.onClick = [this] { toggleFullScreen(); };
     root.addChildComponent (fullScreen);
     fullScreen.setVisible (canGoFullScreen());
+
+    update.setColour (juce::TextButton::buttonColourId, col::gold);
+    update.setColour (juce::TextButton::textColourOffId, col::bg);
+    update.onClick = [this] { installUpdate(); };
+    root.addChildComponent (update);
+    // A quiet look once a day, in the app only (never inside a DAW).
+    const auto today = juce::Time::getCurrentTime().toISO8601 (false).substring (0, 8);
+    if (juce::JUCEApplicationBase::isStandaloneApp() && Updater::platformSuffix().isNotEmpty() && appSettings().getBoolValue ("autoUpdateCheck", true))
+        juce::Timer::callAfterDelay (4000, [safe = juce::Component::SafePointer<KeysEditor> (this), today]
+        {
+            if (safe == nullptr) return;
+            if (appSettings().getValue ("updateChecked") != today || appSettings().getValue ("updateSeen").isNotEmpty()) safe->checkForUpdate (false);
+        });
 
     processor.stateChanged.addChangeListener (this);
     changeListenerCallback (nullptr);
@@ -1561,7 +1701,63 @@ void KeysEditor::resized()
     tabs.setTabBarDepth (compact ? 42 : 36);
     tabs.setBounds (r);
     fullScreen.setVisible (canGoFullScreen() && r.getWidth() >= 740);
+    update.setBounds (r.getRight() - (fullScreen.isVisible() ? 118 + 156 : 158), r.getY() + 4, 150, tabs.getTabBarDepth() - 8);
+    if (update.getX() < 5 * 122) update.setBounds (juce::Rectangle<int> (r.getWidth(), 28).withPosition (r.getX(), r.getBottom() - 28).reduced (8, 0));
     fullScreen.setBounds (r.getRight() - 118, r.getY() + 4, 108, tabs.getTabBarDepth() - 8);
+}
+
+// ---- updates
+void KeysEditor::checkForUpdate (bool askedByUser)
+{
+    if (updater.busy()) return;
+    updater.check ([safe = juce::Component::SafePointer<KeysEditor> (this), askedByUser] (bool reached, Release newer)
+    {
+        if (safe == nullptr) return;
+        if (reached)
+        {
+            appSettings().setValue ("updateChecked", juce::Time::getCurrentTime().toISO8601 (false).substring (0, 8));
+            appSettings().setValue ("updateSeen", newer.version);
+        }
+        safe->available = newer;
+        safe->update.setButtonText ("Update to " + newer.version);
+        safe->update.setVisible (newer.valid());
+        safe->resized();
+        if (askedByUser && ! newer.valid())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Updates",
+                                                    reached ? "You have the newest version, " + juce::String (JucePlugin_VersionString) + "."
+                                                            : juce::String ("GitHub couldn't be reached. Check your internet connection and try again."));
+    });
+}
+
+void KeysEditor::installUpdate()
+{
+    if (! available.valid() || updater.busy()) return;
+    if (processor.recorder.isRecording())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Update", "Stop the recording first, then update.");
+        return;
+    }
+    // Android downloads and installs apps through the browser; elsewhere fall back to the page if there's no file.
+    if (isMobileDevice() || available.url.isEmpty()) { juce::URL (available.url.isNotEmpty() ? available.url : available.page).launchInDefaultBrowser(); return; }
+    updater.download (available, [safe = juce::Component::SafePointer<KeysEditor> (this)] (juce::File installer, juce::String error)
+    {
+        if (safe == nullptr) return;
+        safe->update.setButtonText ("Update to " + safe->available.version);
+        if (error.isNotEmpty()) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Update", error); return; }
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Ready to update",
+                                            "The new version has been downloaded. Canopy Keys will close and the installer will open."
+                                          #if JUCE_MAC
+                                            " Double-click the package in the window that appears."
+                                          #endif
+                                            , "Update now", "Later", nullptr,
+                                            juce::ModalCallbackFunction::create ([safe, installer] (int ok)
+        {
+            if (ok != 1 || safe == nullptr) return;
+            if (safe->processor.recorder.isRecording()) return;
+            if (installer.startAsProcess() && juce::JUCEApplicationBase::isStandaloneApp())
+                juce::Timer::callAfterDelay (600, [] { if (auto* app = juce::JUCEApplicationBase::getInstance()) app->systemRequestedQuit(); });
+        }));
+    });
 }
 
 // ---- full screen (standalone, desktop)
@@ -1652,6 +1848,7 @@ void KeysEditor::timerCallback()
     }
    #endif
     play->tick();
+    if (update.isVisible() && updater.busy()) update.setButtonText ("Downloading " + juce::String (juce::roundToInt (100.0f * updater.progress())) + "%");
     if (! isMobileDevice() && ! isFullScreen())
     {
         auto* w = findParentComponentOfClass<juce::ResizableWindow>();

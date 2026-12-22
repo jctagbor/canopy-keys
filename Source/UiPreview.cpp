@@ -52,10 +52,15 @@ public:
             s.analyse (Spelling::Auto, -1, -1);
             s.sheet = "Verse 1:\n[G]Morning light is [D/F#]breaking through\n[Em]Every shadow [Cadd9]turns to blue\n[G]Hold me close till the [G/B]night is gone\n[C]I will rise and [D7]sing this song [G]\n\nChorus:\n[C]Oh, sing it [G/B]loud\n[D7]Lift it over the [G]crowd";
             s.sheetEdited = true;
+            s.words = { { 0.1, 0.6, "Morning" }, { 0.6, 1.0, "light" } };
+            for (int n : { 71, 74, 72, 67, 69 }) { s.events.push_back ({ 0.9 + (n % 7) * 2.2, 0x90, (juce::uint8) n, 90 }); s.events.push_back ({ 1.3 + (n % 7) * 2.2, 0x80, (juce::uint8) n, 0 }); }
+            std::stable_sort (s.events.begin(), s.events.end(), [] (const PlayedEvent& a, const PlayedEvent& b) { return a.time < b.time; });
             s.save(); s.saveMidi();
             juce::AudioBuffer<float> quiet (2, (int) (t * 8000)); quiet.clear();
             std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (s.audioFile().createOutputStream().release(), 8000.0, 2, 16, {}, 0));
             if (w != nullptr) w->writeFromAudioSampleBuffer (quiet, 0, quiet.getNumSamples());
+            w.reset();
+            s.audioFile().copyFileTo (s.vocalFile());
         }
 
         auto* ed = dynamic_cast<KeysEditor*> (processor->createEditor());

@@ -1,5 +1,7 @@
 // Canopy Keys - chord naming / tracking / timeline tests (no JUCE).
 #include "Chords.h"
+#include "Lyrics.h"
+#include <cctype>
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
@@ -116,6 +118,33 @@ int main()
         for (int n : { 60, 64, 67 }) tr.noteOff (0.6 + n * 0.001, n);
         tr.advance (1.0); eq (tr.looseNotes().none() ? "yes" : "no", "yes", "letting go doesn't flash notes");
         tr.noteOn (1.2, 74); tr.advance (1.3); eq (tr.looseNotes()[74] ? "yes" : "no", "yes", "a melody note after a chord");
+    }
+    printf ("Melody\n");
+    {
+        std::vector<PlayedEvent> m; strike (m, 0, 3.8, { 48, 52, 55 }); strike (m, 0.5, 0.9, { 72 }); strike (m, 1.0, 1.4, { 74 }); strike (m, 1.5, 1.9, { 76 }); strike (m, 2.0, 2.4, { 43 });
+        std::stable_sort (m.begin(), m.end(), [] (auto& a, auto& b) { return a.time < b.time; });
+        std::string s; for (auto& n : melodyTimeline (m, -1, -1)) s += pitchName (n.note, Spelling::Auto) + " ";
+        eq (s, "C D E ", "tune over a held chord; bass and chord left out");
+        std::vector<PlayedEvent> solo; strike (solo, 0, 0.4, { 60 }); strike (solo, 0.5, 0.9, { 64 }); strike (solo, 1.0, 1.4, { 62 });
+        s.clear(); for (auto& n : melodyTimeline (solo, -1, -1)) s += pitchName (n.note, Spelling::Auto) + " ";
+        eq (s, "C E D ", "a tune on its own");
+    }
+
+    printf ("Lyrics\n");
+    {
+        const std::vector<SungWord> w { { 2.0, 2.4, "Morning" }, { 2.4, 2.8, "light" }, { 2.8, 3.0, "is" }, { 3.0, 3.6, "breaking" }, { 3.6, 4.6, "through," },
+                                        { 6.2, 6.6, "every" }, { 6.6, 7.4, "shadow" }, { 7.4, 7.7, "turns" }, { 7.7, 7.9, "to" }, { 7.9, 9.5, "blue" } };
+        const std::vector<PlayedChord> c { { 0.0, "G" }, { 1.95, "G" }, { 3.05, "D/F#" }, { 6.18, "Em" }, { 7.0, "C" }, { 7.5, "D" }, { 8.8, "G" }, { 11.0, "C" } };
+        eq (buildLyricSheet (w, c), "[G]\n\n[G]Morning light is [D/F#]breaking through,\n[Em]every sha[C]dow [D]turns to blue[G] [C]", "chords land on syllables");
+        const auto lines = timeLines ("Verse 1:\n[G]Morning lights are [D/F#]braking thru\n[Em]Ev'ry shadow [D]turns blue", w);
+        eq (std::to_string (lines.size()), "2", "edited sheet has two sung lines");
+        eq (lines.size() == 2 && lines[0].start == 2.0 && lines[1].start == 6.2 && lines[1].end == 9.5 ? "yes" : "no", "yes", "corrected words keep their time");
+        eq (lineAt (lines, 3.0) == 0 && lineAt (lines, 6.0) == 1 && lineAt (lines, 1.0) == -1 && lineAt (lines, 20.0) == -1 ? "yes" : "no", "yes", "current line");
+        const auto tidy = tidyWords ({ { 0, 1, "[Music" }, { 1, 2, "playing]" }, { 2, 5, " Hold" }, { 3, 4, "me" }, { 4, 4, "." }, { 5, 6, "(applause)" }, { 6, 7, "\xe2\x99\xaa" } });
+        eq (tidy.size() == 2 && tidy[0].text == "Hold" && tidy[0].end == 3 && tidy[1].text == "me." ? "yes" : "no", "yes", "noise removed, overlaps fixed");
+        eq (buildLyricSheet ({}, { { 0, "C" }, { 1, "G" } }), "[C]  [G]", "no singing: chords only");
+        for (auto& p : std::vector<std::pair<std::string, std::string>> { { "worthy", "thy" }, { "glory", "ry" }, { "love", "love" }, { "forsake", "sake" }, { "always", "ways" } })
+            eq (p.first.substr (syllableStart (p.first, 0.6)), p.second, "syllable of " + p.first);
     }
     printf ("%s (%d failures)\n", failures ? "FAILED" : "ALL PASSED", failures);
     return failures ? 1 : 0;

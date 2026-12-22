@@ -14,49 +14,68 @@ public:
     std::function<void (int)> onPick, onMenu;
     std::function<void (double)> onAddAt;
 
-    void setSong (const Song* s) { song = s; selected = -1; playhead = 0.0; resized(); repaint(); }
-    void songChanged() { selected = juce::jmin (selected, song != nullptr ? (int) song->chords.size() - 1 : -1); resized(); repaint(); }
+    // One block: a chord (index into song->chords) or, when the melody is shown, a single note (chord = -1).
+    struct Item { double time; juce::String name; int chord; };
+    std::vector<Item> items;
+
+    void setSong (const Song* s) { song = s; selected = -1; playhead = 0.0; rebuild(); }
+    void songChanged() { rebuild(); selected = juce::jmin (selected, (int) items.size() - 1); }
+    void setMelody (bool on, Spelling sp) { melody = on; spelling = sp; selected = -1; rebuild(); }
+    bool showsMelody() const { return melody; }
+    void rebuild()
+    {
+        items.clear();
+        if (song != nullptr)
+        {
+            for (size_t i = 0; i < song->chords.size(); ++i) items.push_back ({ song->chords[i].time, song->chords[i].name, (int) i });
+            if (melody) for (const auto& m : song->melody) items.push_back ({ m.time, juce::String (pitchName (m.note, spelling)) + juce::String (m.note / 12 - 1), -1 });
+            std::stable_sort (items.begin(), items.end(), [] (const Item& a, const Item& b) { return a.time < b.time; });
+        }
+        resized(); repaint();
+    }
     void setPlayhead (double t, bool follow)
     {
         playhead = t;
         if (song == nullptr) return;
-        const int now = song->chordIndexAt (t);
+        int now = -1;
+        for (int i = 0; i < (int) items.size() && items[(size_t) i].time <= t; ++i) now = i;
         if (follow && now != selected) { selected = now; if (now >= 0) reveal (now); }
         repaint();
     }
     int selected = -1;
 
     // Width wanted for all blocks; the owner puts this component in a Viewport.
-    int idealWidth() const { return song == nullptr ? 0 : (int) song->chords.size() * blockW + 4; }
+    int idealWidth() const { return song == nullptr ? 0 : (int) items.size() * blockW + 4; }
 
     void paint (juce::Graphics& g) override
     {
         if (song == nullptr) return;
-        if (song->chords.empty())
+        if (items.empty())
         {
             g.setColour (col::muted);
             g.setFont (font (13.0f));
-            g.drawText ("No chords were heard in this recording.", getLocalBounds().reduced (8, 0), juce::Justification::centredLeft);
+            g.drawText (melody ? "No notes were heard in this recording." : "No chords were heard in this recording.", getLocalBounds().reduced (8, 0), juce::Justification::centredLeft);
             return;
         }
         const auto clip = g.getClipBounds();
-        for (int i = juce::jmax (0, clip.getX() / blockW); i < (int) song->chords.size() && i * blockW < clip.getRight(); ++i)
+        for (int i = juce::jmax (0, clip.getX() / blockW); i < (int) items.size() && i * blockW < clip.getRight(); ++i)
         {
             auto r = block (i).toFloat().reduced (2.0f);
-            g.setColour (i == selected ? col::accent : col::panel2);
+            const bool note = items[(size_t) i].chord < 0;
+            g.setColour (i == selected ? (note ? col::gold : col::accent) : note ? col::panel.brighter (0.03f) : col::panel2);
             g.fillRoundedRectangle (r, 6.0f);
             if (i == selected && playhead > 0.0)
             {
-                const double a = song->chords[(size_t) i].time, b = i + 1 < (int) song->chords.size() ? song->chords[(size_t) i + 1].time : juce::jmax (song->length, a + 0.1);
+                const double a = items[(size_t) i].time, b = i + 1 < (int) items.size() ? items[(size_t) i + 1].time : juce::jmax (song->length, a + 0.1);
                 g.setColour (col::bg.withAlpha (0.35f));
                 g.fillRect (r.removeFromBottom (4.0f).withWidth (r.getWidth() * (float) juce::jlimit (0.0, 1.0, (playhead - a) / (b - a))).reduced (4.0f, 0.0f));
             }
-            g.setColour (i == selected ? col::bg : col::text);
-            g.setFont (font (17.0f, true));
-            g.drawFittedText (song->chords[(size_t) i].name, r.toNearestInt().reduced (4, 0).withTrimmedBottom (12), juce::Justification::centred, 1, 0.5f);
+            g.setColour (i == selected ? col::bg : note ? col::gold : col::text);
+            g.setFont (font (17.0f, ! note));
+            g.drawFittedText (items[(size_t) i].name, r.toNearestInt().reduced (4, 0).withTrimmedBottom (12), juce::Justification::centred, 1, 0.5f);
             g.setColour (i == selected ? col::bg.withAlpha (0.7f) : col::muted);
             g.setFont (font (10.5f));
-            g.drawText (clockText (song->chords[(size_t) i].time), r.toNearestInt().removeFromBottom (15), juce::Justification::centred);
+            g.drawText (clockText (items[(size_t) i].time), r.toNearestInt().removeFromBottom (15), juce::Justification::centred);
         }
     }
 
@@ -64,11 +83,11 @@ public:
     {
         if (song == nullptr || e.mouseWasDraggedSinceMouseDown()) return;
         const int i = e.x / blockW;
-        if (i < 0 || i >= (int) song->chords.size()) return;
+        if (i < 0 || i >= (int) items.size()) return;
         const bool again = i == selected;
         selected = i;
         repaint();
-        if (e.mods.isPopupMenu() || again) { if (onMenu) onMenu (i); }
+        if (e.mods.isPopupMenu() || again) { if (onMenu && items[(size_t) i].chord >= 0) onMenu (items[(size_t) i].chord); }
         else if (onPick) onPick (i);
     }
 
@@ -86,6 +105,8 @@ private:
     }
     const Song* song = nullptr;
     double playhead = 0.0;
+    bool melody = false;
+    Spelling spelling = Spelling::Auto;
 };
 
 // The printed pages, as they will come out of the printer.
@@ -142,6 +163,13 @@ public:
         mk (print, "Print...", "Open the chord sheet ready to print", [this] { openForPrinting(); });
         mk (exportAudio, isMobileDevice() ? "Share audio + MIDI" : "Export audio + MIDI...", "The recording as .wav and .mid", [this] { exportRecording(); });
 
+        mk (lyrics, "Write my words", "Listens to your singing and writes the words under the chords", [this] { lyricsMenu(); });
+        mk (folder, "Songs folder...", "Where songs are kept", [this] { folderMenu(); });
+        mk (tune, "Show melody", "Show single notes on the timeline too", [this] { strip.setMelody (! strip.showsMelody(), spellingForKeyText()); tune.setButtonText (strip.showsMelody() ? "Hide melody" : "Show melody"); sizeStrip(); });
+        folder.setVisible (! isMobileDevice());
+        styleLabel (status, 13.0f, true, col::gold, juce::Justification::centredLeft);
+        addAndMakeVisible (status);
+
         auto field = [this] (juce::TextEditor& t, const juce::String& hint, juce::String Song::* member)
         {
             t.setTextToShowWhenEmpty (hint, col::muted);
@@ -169,7 +197,7 @@ public:
         styleLabel (time, 12.0f, false, col::muted, juce::Justification::centredRight);
         addAndMakeVisible (time);
 
-        strip.onPick = [this] (int i) { seekTo (song.chords[(size_t) i].time); };
+        strip.onPick = [this] (int i) { seekTo (strip.items[(size_t) i].time); };
         strip.onMenu = [this] (int i) { chordMenu (i); };
         stripView.setViewedComponent (&strip, false);
         stripView.setScrollBarsShown (false, true);
@@ -181,7 +209,7 @@ public:
         sheet.setFont (font (16.0f));
         sheet.setIndents (10, 8);
         sheet.setTextToShowWhenEmpty ("Type your words here. Put each chord in [brackets] right before the syllable it lands on.", col::muted);
-        sheet.onTextChange = [this] { song.sheet = sheet.getText(); song.sheetEdited = true; touched(); };
+        sheet.onTextChange = [this] { song.sheet = sheet.getText(); song.sheetEdited = true; lines = song.sungLines(); touched(); };
         addAndMakeVisible (sheet);
         pagesView.setViewedComponent (&pages, false);
         pagesView.setScrollBarsShown (true, false);
@@ -225,6 +253,13 @@ public:
     void refresh()
     {
         if (p.lastSong != juce::File() && p.lastSong != lastSeen) { lastSeen = p.lastSong; reload (lastSeen); }
+        if (p.lyricsReady != juce::File())
+        {
+            const auto ready = p.lyricsReady;
+            p.lyricsReady = juce::File();
+            if (ready == song.folder) { dirty = 0; openSong (ready); }
+        }
+        if (p.lyricsProblem.isNotEmpty()) { const auto why = p.lyricsProblem; p.lyricsProblem = {}; alert (why); }
         updateEnablement();
     }
 
@@ -284,8 +319,9 @@ private:
     {
         stopPlaying();
         song = {};
-        if (folder != juce::File()) Song::load (folder, song, true);
+        if (folder != juce::File()) { Song::load (folder, song, true); song.findMelody (p.recorder.ignoreLow, p.recorder.ignoreHigh); }
         dirty = 0;
+        lines = song.sungLines();
         title.setText (song.title, false);
         author.setText (song.author, false);
         key.setText (song.key, false);
@@ -410,12 +446,78 @@ private:
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&strip).withMousePosition());
     }
 
+    // ---- words from singing
+    Spelling spellingForKeyText() const
+    {
+        const auto k = song.key.trim();
+        return k.contains ("b") || k.startsWith ("F ") || k == "F" ? Spelling::Flats : k.isEmpty() || k.startsWith ("C ") ? Spelling::Auto : Spelling::Sharps;
+    }
+
+    void lyricsMenu()
+    {
+        if (p.transcriber.busy())
+        {
+            juce::PopupMenu m;
+            m.addItem ("Stop listening", [this] { p.transcriber.cancel(); });
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&lyrics));
+            return;
+        }
+        juce::PopupMenu m, models, langs;
+        juce::Component::SafePointer<SongsTab> safe (this);
+        const auto& current = KeysProcessor::speechModel();
+        m.addItem (song.words.empty() ? "Listen and write the words" : "Listen again (replaces the sheet)", [safe] { if (safe != nullptr) safe->startLyrics(); });
+        m.addSeparator();
+        for (const auto& sm : speechModels())
+            models.addItem (juce::String (sm.label) + (Transcriber::hasModel (sm) ? "  - ready" : ""), true, juce::String (current.id) == sm.id, [id = juce::String (sm.id)] { appSettings().setValue ("speechModel", id); });
+        static const std::pair<const char*, const char*> kLangs[] = { { "Find out by itself", "" }, { "English", "en" }, { "French", "fr" }, { "Spanish", "es" }, { "Portuguese", "pt" }, { "German", "de" }, { "Hausa", "ha" }, { "Yoruba", "yo" }, { "Swahili", "sw" }, { "Lingala", "ln" } };
+        for (const auto& l : kLangs) langs.addItem (l.first, true, appSettings().getValue ("lyricsLanguage") == l.second, [code = juce::String (l.second)] { appSettings().setValue ("lyricsLanguage", code); });
+        m.addSubMenu ("Quality", models);
+        m.addSubMenu ("Language", langs);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&lyrics));
+    }
+
+    void startLyrics()
+    {
+        saveNow();
+        const auto& sm = KeysProcessor::speechModel();
+        juce::String ask;
+        if (! Transcriber::hasModel (sm)) ask = "To write down singing, Canopy Keys needs a speech model: one download of about " + juce::String (sm.bytes / 1000000) + " MB. After that it works without internet, and your voice never leaves this computer.";
+        if (song.sheetEdited) ask << (ask.isEmpty() ? "" : "\n\n") << "The sheet you have now will be replaced by what is heard.";
+        juce::Component::SafePointer<SongsTab> safe (this);
+        auto go = [safe] { if (safe != nullptr) safe->p.writeLyrics (safe->song.folder); };
+        if (ask.isEmpty()) { go(); return; }
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Write my words", ask, "Go ahead", "Cancel", nullptr, juce::ModalCallbackFunction::create ([go] (int ok) { if (ok == 1) go(); }));
+    }
+
+    void folderMenu()
+    {
+        juce::PopupMenu m;
+        juce::Component::SafePointer<SongsTab> safe (this);
+        m.addSectionHeader (Song::libraryFolder().getFullPathName());
+        m.addItem ("Open this folder", [] { Song::libraryFolder().startAsProcess(); });
+        m.addItem ("Keep songs somewhere else...", [safe]
+        {
+            if (safe == nullptr) return;
+            safe->chooser = std::make_unique<juce::FileChooser> ("Where should songs be kept?", Song::libraryFolder());
+            safe->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe] (const juce::FileChooser& fc)
+            {
+                const auto f = fc.getResult();
+                if (safe == nullptr || f == juce::File()) return;
+                Song::chooseLibraryFolder (f);
+                if (Song::libraryFolder() != f) safe->alert ("Canopy Keys isn't allowed to save in that folder, so songs will go to " + Song::libraryFolder().getFullPathName());
+                safe->reload ({});
+            });
+        });
+        m.addItem ("Use the usual place", [safe] { Song::chooseLibraryFolder ({}); if (safe != nullptr) safe->reload ({}); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&folder));
+    }
+
     // ---- playback
     void togglePlay()
     {
         if (p.recorder.isPlaying()) { stopPlaying(); return; }
         const double from = pos.getValue() > song.length - 0.2 ? 0.0 : pos.getValue();
-        if (! p.recorder.play (song.audioFile(), from)) { alert ("This recording can't be opened."); return; }
+        if (! p.recorder.play (song.audioFile(), song.vocalFile(), from)) { alert ("This recording can't be opened."); return; }
         playingHere = true;
         play.setButtonText ("Stop");
     }
@@ -425,6 +527,7 @@ private:
         playingHere = false;
         p.replayNotes.reset();
         p.replayChord = {};
+        p.replayLyric = {};
         play.setButtonText ("Play");
     }
     void seekTo (double t)
@@ -449,10 +552,19 @@ private:
                 showTime (t);
                 p.replayNotes = song.notesAt (t);
                 const int i = song.chordIndexAt (t);
+                const int ln = lineAt (lines, t);
+                p.replayLyric = ln >= 0 ? juce::String::fromUTF8 (lines[(size_t) ln].text.c_str()) : juce::String();
                 p.replayChord = i >= 0 ? song.chords[(size_t) i].name : juce::String();
             }
         }
         if (dirty > 0 && --dirty == 0) { dirty = 1; saveNow(); }
+        juce::String st;
+        if (p.transcriber.busy())
+            st = (p.transcriber.state() == Transcriber::State::Downloading ? "Downloading the speech model... " : "Listening to your singing... ")
+               + juce::String (juce::roundToInt (100.0f * p.transcriber.progress())) + "%";
+        else if (playingHere) st = p.replayLyric;
+        else if (song.hasVocal() && song.words.empty()) st = "Your voice was recorded with this one. Press \"Write my words\".";
+        if (status.getText() != st) status.setText (st, juce::dontSendNotification);
         const auto live = p.liveChordName();
         if (live != lastLive) { lastLive = live; addLive.setButtonText (live.isEmpty() ? "+ Chord I'm playing" : "+ Playing: " + live); addLive.setEnabled (live.isNotEmpty()); }
     }
@@ -511,6 +623,7 @@ private:
             if (f == juce::File()) return;
             f = f.withFileExtension ("wav");
             const auto mid = f.withFileExtension ("mid");
+            if (song.hasVocal()) song.vocalFile().copyFileTo (f.getSiblingFile (f.getFileNameWithoutExtension() + " (voice).wav"));
             const bool ok = song.audioFile().copyFileTo (f) && song.midiFile().copyFileTo (mid.existsAsFile() ? mid.getNonexistentSibling() : mid);
             if (! ok) alert ("The recording could not be copied there.");
         });
@@ -524,6 +637,9 @@ private:
         for (juce::Component* c : { (juce::Component*) &title, (juce::Component*) &author, (juce::Component*) &key, (juce::Component*) &view, (juce::Component*) &paper,
                                     (juce::Component*) &savePdf, (juce::Component*) &print, (juce::Component*) &remove }) c->setVisible (any);
         for (juce::Component* c : { (juce::Component*) &play, (juce::Component*) &pos, (juce::Component*) &time, (juce::Component*) &stripView, (juce::Component*) &exportAudio }) c->setVisible (audio);
+        lyrics.setVisible (any && song.hasVocal() && ! pageView && Transcriber::available());
+        tune.setVisible (audio);
+        status.setVisible (audio);
         addLive.setVisible (any && ! pageView);
         addNext.setVisible (audio && ! pageView);
         rebuild.setVisible (audio && ! pageView);
@@ -543,7 +659,12 @@ private:
         auto left = r.removeFromLeft (220);
         r.removeFromLeft (14);
         newSong.setBounds (left.removeFromTop (32)); left.removeFromTop (6);
-        remove.setBounds (left.removeFromBottom (28)); left.removeFromBottom (6);
+        {
+            auto b = left.removeFromBottom (28);
+            remove.setBounds (b.removeFromLeft (84)); b.removeFromLeft (6);
+            folder.setBounds (b);
+            left.removeFromBottom (6);
+        }
         list.setBounds (left);
         empty.setBounds (r.withSizeKeepingCentre (juce::jmin (460, r.getWidth()), 180));
 
@@ -560,13 +681,18 @@ private:
             pos.setBounds (row);
             r.removeFromTop (4);
             stripView.setBounds (r.removeFromTop (58));
-            r.removeFromTop (8);
+            r.removeFromTop (4);
+            row = r.removeFromTop (26);
+            tune.setBounds (row.removeFromRight (130)); row.removeFromRight (8);
+            status.setBounds (row);
+            r.removeFromTop (6);
         }
         row = r.removeFromTop (30);
         view.setBounds (row.removeFromRight (130)); row.removeFromRight (6);
         addLive.setBounds (row.removeFromLeft (170)); row.removeFromLeft (6);
         addNext.setBounds (row.removeFromLeft (120)); row.removeFromLeft (6);
-        rebuild.setBounds (row.removeFromLeft (100));
+        rebuild.setBounds (row.removeFromLeft (100)); row.removeFromLeft (6);
+        lyrics.setBounds (row.removeFromLeft (juce::jmin (150, row.getWidth() - 6)));
         r.removeFromTop (6);
         row = r.removeFromBottom (32);
         r.removeFromBottom (8);
@@ -591,6 +717,7 @@ private:
             put (empty, q.next (200));
             return q.y + 8;
         }
+        if (! isMobileDevice()) put (folder, q.next (32));
         put (list, q.next (juce::jlimit (92, 184, (int) rows.size() * 46)));
         put (title, q.next (38));
         { auto r = q.next (38); put (key, r.removeFromRight (r.getWidth() / 3)); r.removeFromRight (6); put (author, r); }
@@ -601,11 +728,12 @@ private:
             put (time, r.removeFromRight (88));
             put (pos, r);
             put (stripView, q.next (60));
+            { auto t = q.next (34); put (tune, t.removeFromRight (120)); t.removeFromRight (6); put (status, t); }
         }
         put (view, q.next (40));
         if (! pageView)
         {
-            if (song.hasAudio()) { pair (addLive, addNext); put (rebuild, q.next (36)); }
+            if (song.hasAudio()) { pair (addLive, addNext); if (lyrics.isVisible()) pair (lyrics, rebuild); else put (rebuild, q.next (36)); }
             else put (addLive, q.next (40));
         }
         const auto area = q.next (juce::jmax (280, availH - 160));
@@ -625,11 +753,12 @@ private:
     int dirty = 0;                       // timer ticks until the song is saved, 0 = saved
     bool pageView = false, playingHere = false;
     juce::ListBox list;
-    juce::TextButton newSong, remove, play, view, addLive, addNext, rebuild, savePdf, print, exportAudio;
+    juce::TextButton newSong, remove, play, view, addLive, addNext, rebuild, savePdf, print, exportAudio, lyrics, folder, tune;
     juce::TextEditor title, author, key, sheet;
     juce::ComboBox paper;
     juce::Slider pos;
-    juce::Label time, empty;
+    juce::Label time, empty, status;
+    std::vector<TimedLine> lines;
     juce::Viewport stripView, pagesView;
     TimelineStrip strip;
     PagePreview pages;

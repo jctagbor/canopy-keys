@@ -1,6 +1,8 @@
 // Canopy Keys - headless processor test (no host, no window).
 //   cmake --build build --target canopy_test && ./build/canopy_test_artefacts/canopy_test path/to/some.sf2
 #include "PluginProcessor.h"
+#include "Music/Updater.h"
+namespace canopy { juce::String sha1Of (const void*, size_t); }
 #include <cstdio>
 
 using namespace canopy;
@@ -217,7 +219,7 @@ int main (int argc, char** argv)
             inside = inside && it.y < kA4.h - 20 && it.x + juce::GlyphArrangement::getStringWidth (juce::Font (juce::FontOptions (it.size, it.bold ? juce::Font::bold : juce::Font::plain)), it.text.trimEnd()) < kA4.w - 40;
         CHECK (many.size() > 3 && inside, "long songs wrap and flow onto more pages inside the margins");
 
-        CHECK (p.recorder.play (s.audioFile(), 0.0), "replay starts");
+        CHECK (p.recorder.play (s.audioFile(), s.vocalFile(), 0.0), "replay starts");
         pump (300);
         float replayPeak = 0.0f;
         for (int i = 0; i < 40; ++i) { p.processBlock (buf, midi); midi.clear(); replayPeak = juce::jmax (replayPeak, buf.getMagnitude (0, 0, 256)); pump (3); }
@@ -235,6 +237,27 @@ int main (int argc, char** argv)
         s.folder.deleteRecursively();
 
         // Music folder refuses writes (Windows "Controlled folder access" etc.): songs go to app data instead.
+        {
+            // Voice recording that began 0.25 s after the keys: lined up, right length, replayed, words saved.
+            Song v; v.folder = Song::createFolder (juce::Time::getCurrentTime()); v.length = 2.0; v.title = "Voice";
+            juce::AudioBuffer<float> tone (1, 44100); tone.clear();
+            for (int i = 0; i < 441; ++i) tone.setSample (0, i, 0.5f);
+            const auto rawFile = v.folder.getChildFile ("vocal-raw.wav");
+            { std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (rawFile.createOutputStream().release(), 44100.0, 1, 24, {}, 0)); w->writeFromAudioSampleBuffer (tone, 0, 44100); }
+            CHECK (MicRecorder::alignFile (rawFile, v.vocalFile(), 0.25, 2.0), "voice aligned");
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (v.vocalFile()));
+            juce::AudioBuffer<float> a (1, 88200); rd->read (&a, 0, 88200, 0, true, false);
+            CHECK (rd->lengthInSamples == 88200 && a.getMagnitude (0, 11024) == 0.0f && a.getSample (0, 11030) > 0.4f && a.getMagnitude (44100, 44100) == 0.0f, "late start padded to the exact sample");
+            CHECK (MicRecorder::alignFile (rawFile, v.vocalFile(), -0.005, 2.0), "early start trimmed");
+            rd.reset (fm.createReaderFor (v.vocalFile())); rd->read (&a, 0, 88200, 0, true, false);
+            CHECK (a.getSample (0, 100) > 0.4f && a.getSample (0, 230) < 0.1f, "early start trimmed to the exact sample");
+            v.chords = { { 0.0, "C" }, { 1.0, "F" } };
+            v.setWords ({ { 0.05, 0.9, juce::String::fromUTF8 ("M\xc9\x9b" "da").toStdString() }, { 1.05, 1.9, "wo" } });
+            CHECK (v.sheet == juce::String::fromUTF8 ("[C]M\xc9\x9b" "da [F]wo"), "words and chords together");
+            Song back; CHECK (v.save() && Song::load (v.folder, back, true) && back.words.size() == 2 && back.words[0].text == v.words[0].text && back.sungLines().size() == 1, "words survive saving");
+            v.folder.deleteRecursively();
+        }
         const auto music = Song::libraryFolders()[0];
         CHECK (Song::libraryFolder() == music, "songs normally live in Music");
         music.deleteRecursively();
@@ -245,6 +268,18 @@ int main (int argc, char** argv)
         CHECK (p.lastSong.isAChildOf (Song::libraryFolders()[1]) && Song::library().contains (p.lastSong), "song saved in app data and listed");
         p.lastSong.deleteRecursively();
         music.deleteFile();
+        const auto mine = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("canopy my songs");
+        Song::chooseLibraryFolder (mine);
+        CHECK (Song::libraryFolder() == mine && Song::libraryFolders().contains (music), "own songs folder is used, old songs still listed");
+        Song::chooseLibraryFolder ({});
+        CHECK (Song::libraryFolder() == music, "back to the usual folder");
+        mine.deleteRecursively();
+
+        CHECK (Updater::isNewer ("1.5.10", "1.5.9") && Updater::isNewer ("2.0", "1.9.9") && ! Updater::isNewer ("1.5.0", "1.5.0") && ! Updater::isNewer ("1.4.9", "1.5"), "version order");
+        const auto rel = Updater::parse (R"({"tag_name":"v9.1.0","html_url":"https://github.com/jctagbor/canopy-keys/releases/tag/v9.1.0","assets":[{"browser_download_url":"https://evil.example/x-mac.dmg","size":5},{"browser_download_url":"https://github.com/jctagbor/canopy-keys/releases/download/v9.1.0/C-mac.dmg","size":7,"digest":"sha256:AB"}]})", "-mac.dmg");
+        CHECK (rel.version == "9.1.0" && rel.bytes == 7 && rel.sha256 == "ab" && rel.url.endsWith ("C-mac.dmg"), "release info read, foreign links ignored");
+        CHECK (! Updater::parse ("<html>", "-mac.dmg").valid(), "nonsense is not an update");
+        CHECK (sha1Of ("abc", 3) == "a9993e364706816aba3e25717850c26c9cd0d89d", "checksum");
     }
     printf ("%s (%d failures)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures);
     return failures == 0 ? 0 : 1;

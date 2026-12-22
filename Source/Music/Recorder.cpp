@@ -30,6 +30,7 @@ void Recorder::prepare (double rate, int blockSize)
     const int n = juce::jmax (blockSize, 512);
     scratch.setSize (2, n);
     transport.prepareToPlay (n, rate);
+    voice.prepareToPlay (n, rate);
 }
 
 void Recorder::pushMidi (const juce::MidiMessage& m, int frame)
@@ -54,9 +55,12 @@ void Recorder::addPlayback (float* left, float* right, int n)
         const int len = juce::jmin (n - done, scratch.getNumSamples());
         if (len <= 0) return;
         juce::AudioSourceChannelInfo info (&scratch, 0, len);
-        transport.getNextAudioBlock (info);
-        juce::FloatVectorOperations::add (left + done, scratch.getReadPointer (0), len);
-        juce::FloatVectorOperations::add (right + done, scratch.getReadPointer (1), len);
+        for (auto* t : { &transport, &voice })
+        {
+            t->getNextAudioBlock (info);
+            juce::FloatVectorOperations::add (left + done, scratch.getReadPointer (0), len);
+            juce::FloatVectorOperations::add (right + done, scratch.getReadPointer (1), len);
+        }
         done += len;
     }
 }
@@ -66,6 +70,7 @@ void Recorder::capture (const float* left, const float* right, int n)
     clock = clock.load() + n / sampleRate.load();
     const juce::SpinLock::ScopedTryLockType sl (writerLock);
     if (! sl.isLocked() || active == nullptr) return;
+    if (firstMs.load() < 0.0) firstMs = juce::Time::getMillisecondCounterHiRes();
     const float* chans[] = { left, right };
     // Only count what was stored, so notes and audio stay together even if the disk stalls.
     if (active->write (chans, n)) written += n; else overflow = true;
@@ -98,6 +103,7 @@ bool Recorder::start (juce::String& error)
     writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (w.release(), disk, 1 << 18);
     writer->setFlushInterval ((int) recordRate * 5);   // a crash loses seconds, not the take
     written = 0;
+    firstMs = -1.0;
     overflow = false;
     lost = false;
     {
@@ -157,7 +163,7 @@ void Recorder::pump()
 }
 
 // ---------------------------------------------------------------- playback
-bool Recorder::play (const juce::File& audio, double from)
+bool Recorder::play (const juce::File& audio, const juce::File& vocal, double from)
 {
     if (recording) return false;
     stopPlayback();
@@ -167,6 +173,13 @@ bool Recorder::play (const juce::File& audio, double from)
     if (! disk.isThreadRunning()) disk.startThread();
     transport.setSource (source.get(), 65536, &disk, reader->sampleRate);
     transport.setPosition (from);
+    if (auto* vr = vocal.existsAsFile() ? formats.createReaderFor (vocal) : nullptr)
+    {
+        voiceSource = std::make_unique<juce::AudioFormatReaderSource> (vr, true);
+        voice.setSource (voiceSource.get(), 65536, &disk, vr->sampleRate);
+        voice.setPosition (from);
+        voice.start();
+    }
     transport.start();
     playing = true;
     mixing = true;
@@ -176,9 +189,12 @@ bool Recorder::play (const juce::File& audio, double from)
 void Recorder::stopPlayback()
 {
     transport.stop();        // fades out over the next block
+    voice.stop();
     mixing = false;
     transport.setSource (nullptr);
+    voice.setSource (nullptr);
     source = nullptr;
+    voiceSource = nullptr;
     playing = false;
 }
 } // namespace canopy

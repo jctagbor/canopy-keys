@@ -4,6 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "Chords.h"
+#include "Lyrics.h"
 
 namespace canopy
 {
@@ -20,9 +21,13 @@ struct Song
     juce::String sheet;                      // lyrics with [chords] inline
     bool sheetEdited = false;                // false = still the automatic one, follows the timeline
     std::vector<PlayedEvent> events;
+    std::vector<MelodyNote> melody;          // single notes of the tune, worked out from events
+    std::vector<SungWord> words;             // what was heard in the voice recording
 
     juce::File audioFile() const { return folder.getChildFile ("audio.wav"); }
     juce::File midiFile() const  { return folder.getChildFile ("performance.mid"); }
+    juce::File vocalFile() const { return folder.getChildFile ("vocal.wav"); }
+    bool hasVocal() const        { return hasAudio() && vocalFile().existsAsFile(); }
     bool hasAudio() const        { return length > 0.0 && audioFile().existsAsFile(); }
 
     bool save() const;                       // song.json only
@@ -32,6 +37,9 @@ struct Song
     // Fills chords / key / sheet from events.
     void analyse (Spelling preferred, int ignoreLow, int ignoreHigh);
     void rebuildSheet();
+    void setWords (std::vector<SungWord> heard);   // writes the sheet: words with the chords on their syllables
+    void findMelody (int ignoreLow, int ignoreHigh);
+    std::vector<TimedLine> sungLines() const { return timeLines (sheet.toStdString(), words); }
     void renameChord (int index, const juce::String& newName);
     void removeChord (int index);
     void insertChord (double time, const juce::String& name);
@@ -39,6 +47,7 @@ struct Song
     NoteSet notesAt (double time) const;     // keys down at a moment of the recording
 
     static juce::File libraryFolder();        // where new songs go: Music, or app data if Music can't be written
+    static void chooseLibraryFolder (const juce::File&);   // File() = back to the usual place
     static juce::Array<juce::File> libraryFolders();   // everywhere songs may be
     static juce::File createFolder (const juce::Time& when);
     static juce::Array<juce::File> library(); // newest first

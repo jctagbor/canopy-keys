@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CanopyKeys VERSION 1.4.1 LANGUAGES C CXX)
+project(CanopyKeys VERSION 1.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,6 +60,8 @@ juce_add_plugin(CanopyKeys
     BUNDLE_ID "com.tagboraudio.canopykeys"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Canopy Keys records your singing next to the keys, and writes down the words. The recording stays on this computer."
     NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
@@ -84,7 +86,22 @@ set(CANOPY_ENGINE_SOURCES
 set(CANOPY_MUSIC_SOURCES
     Source/Music/Chords.cpp
     Source/Music/Song.cpp
-    Source/Music/Recorder.cpp)
+    Source/Music/Recorder.cpp
+    Source/Music/Lyrics.cpp
+    Source/Music/AppSettings.cpp
+    Source/Music/MicRecorder.cpp
+    Source/Music/Transcriber.cpp
+    Source/Music/Updater.cpp)
+
+# Lyrics from singing: whisper.cpp, on the processor (no GPU or network needed once the model is there).
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+foreach(off GGML_NATIVE GGML_OPENMP GGML_METAL GGML_BLAS GGML_CCACHE WHISPER_BUILD_TESTS WHISPER_BUILD_EXAMPLES WHISPER_BUILD_SERVER GGML_ALL_WARNINGS)
+    set(${off} OFF CACHE BOOL "" FORCE)
+endforeach()
+include(FetchContent)
+FetchContent_Declare(whisper GIT_REPOSITORY https://github.com/ggml-org/whisper.cpp.git GIT_TAG v1.9.6 GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(whisper)
+set(CANOPY_LIBS juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography whisper)
 # stb_vorbis (public domain Ogg Vorbis decoder, for .sf3): third-party C, built without warnings.
 if(MSVC)
     set_source_files_properties(Source/Engine/stb_vorbis.c PROPERTIES COMPILE_OPTIONS "/W0" COMPILE_DEFINITIONS "STB_VORBIS_NO_PUSHDATA_API")
@@ -100,6 +117,7 @@ target_sources(CanopyKeys PRIVATE
     Source/PluginEditor.cpp)
 
 set(CANOPY_DEFS
+    CANOPY_WHISPER=1
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
@@ -122,8 +140,7 @@ target_compile_definitions(CanopyKeys PUBLIC ${CANOPY_DEFS})
 target_link_libraries(CanopyKeys
     PRIVATE
         Threads::Threads
-        juce::juce_audio_utils
-        juce::juce_dsp
+        ${CANOPY_LIBS}
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -144,14 +161,14 @@ target_link_libraries(canopy_sf3_test PRIVATE Threads::Threads)
 set_target_properties(canopy_sf3_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 # Chord names, tracking, timelines and key detection (no JUCE).
-add_executable(canopy_chord_test Source/Music/ChordTest.cpp Source/Music/Chords.cpp)
+add_executable(canopy_chord_test Source/Music/ChordTest.cpp Source/Music/Chords.cpp Source/Music/Lyrics.cpp)
 set_target_properties(canopy_chord_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 # Headless processor test: exercises the plugin logic (loading, setlist, MIDI learn, state) without a host.
 juce_add_console_app(canopy_test PRODUCT_NAME "canopy_test")
 target_sources(canopy_test PRIVATE Source/TestHarness.cpp ${CANOPY_ENGINE_SOURCES} ${CANOPY_MUSIC_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(canopy_test PRIVATE ${CANOPY_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 "JucePlugin_Name=\"Canopy Keys\"" "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
-target_link_libraries(canopy_test PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+target_link_libraries(canopy_test PRIVATE ${CANOPY_LIBS} juce::juce_recommended_config_flags)
 juce_generate_juce_header(canopy_test)
 set_target_properties(canopy_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
@@ -159,6 +176,14 @@ set_target_properties(canopy_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 juce_add_gui_app(canopy_ui_preview PRODUCT_NAME "canopy_ui_preview")
 target_sources(canopy_ui_preview PRIVATE Source/UiPreview.cpp ${CANOPY_ENGINE_SOURCES} ${CANOPY_MUSIC_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(canopy_ui_preview PRIVATE ${CANOPY_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 "JucePlugin_Name=\"Canopy Keys\"" "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
-target_link_libraries(canopy_ui_preview PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+target_link_libraries(canopy_ui_preview PRIVATE ${CANOPY_LIBS} juce::juce_recommended_config_flags)
 juce_generate_juce_header(canopy_ui_preview)
 set_target_properties(canopy_ui_preview PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+# Lyrics test: canopy_lyrics_test model.bin voice.wav [presetName] - prints words with times.
+juce_add_console_app(canopy_lyrics_test PRODUCT_NAME "canopy_lyrics_test")
+target_sources(canopy_lyrics_test PRIVATE Source/Music/LyricsTest.cpp ${CANOPY_MUSIC_SOURCES})
+target_compile_definitions(canopy_lyrics_test PRIVATE ${CANOPY_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
+target_link_libraries(canopy_lyrics_test PRIVATE ${CANOPY_LIBS} juce::juce_recommended_config_flags)
+juce_generate_juce_header(canopy_lyrics_test)
+set_target_properties(canopy_lyrics_test PROPERTIES EXCLUDE_FROM_ALL TRUE)

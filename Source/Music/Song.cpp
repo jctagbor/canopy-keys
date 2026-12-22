@@ -2,6 +2,7 @@
 // Copyright (c) 2026 John Carl Tagbor (Tagbor Audio). MIT License.
 
 #include "Song.h"
+#include "AppSettings.h"
 
 namespace canopy
 {
@@ -19,21 +20,27 @@ static bool canWriteIn (const juce::File& dir)
 
 juce::Array<juce::File> Song::libraryFolders()
 {
-    const auto appData = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
-   #if JUCE_ANDROID || JUCE_IOS
-    return { appData.getChildFile ("Songs") };
-   #elif JUCE_MAC
-    return { juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Canopy Keys"),
-             appData.getChildFile ("Application Support/Canopy Keys/Songs") };
-   #else
-    return { juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Canopy Keys"),
-             appData.getChildFile ("Tagbor Audio/Canopy Keys/Songs") };
+    juce::Array<juce::File> out;
+    const auto chosen = appSettings().getValue ("songsFolder");
+    if (juce::File::isAbsolutePath (chosen)) out.add (juce::File (chosen));
+   #if ! (JUCE_ANDROID || JUCE_IOS)
+    out.addIfNotAlreadyThere (juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Canopy Keys"));
    #endif
+    out.addIfNotAlreadyThere (appDataFolder().getChildFile ("Songs"));
+    return out;
+}
+
+static juce::File chosen;   // settled once per run, checked again if it stops working
+
+void Song::chooseLibraryFolder (const juce::File& f)
+{
+    appSettings().setValue ("songsFolder", f == juce::File() ? juce::String() : f.getFullPathName());
+    appSettings().saveIfNeeded();
+    chosen = juce::File();
 }
 
 juce::File Song::libraryFolder()
 {
-    static juce::File chosen;   // settled once per run, checked again if it stops working
     if (chosen != juce::File() && canWriteIn (chosen)) return chosen;
     for (const auto& f : libraryFolders())
         if (canWriteIn (f)) return chosen = f;
@@ -80,6 +87,16 @@ bool Song::save() const
         arr.add (juce::var (co));
     }
     o->setProperty ("chords", arr);
+    juce::Array<juce::var> ws;
+    for (const auto& w : words)
+    {
+        auto* wo = new juce::DynamicObject();
+        wo->setProperty ("start", w.start);
+        wo->setProperty ("end", w.end);
+        wo->setProperty ("text", juce::String::fromUTF8 (w.text.c_str()));
+        ws.add (juce::var (wo));
+    }
+    o->setProperty ("words", ws);
     return folder.createDirectory().wasOk() && folder.getChildFile ("song.json").replaceWithText (juce::JSON::toString (root));
 }
 
@@ -121,6 +138,8 @@ bool Song::load (const juce::File& folder, Song& out, bool withEvents)
     out.sheetEdited = (bool) o->getProperty ("sheetEdited");
     if (auto* arr = o->getProperty ("chords").getArray())
         for (const auto& c : *arr) out.chords.push_back ({ (double) c.getProperty ("time", 0.0), c.getProperty ("chord", "").toString() });
+    if (auto* arr = o->getProperty ("words").getArray())
+        for (const auto& w : *arr) out.words.push_back ({ (double) w.getProperty ("start", 0.0), (double) w.getProperty ("end", 0.0), w.getProperty ("text", "").toString().toStdString() });
 
     if (withEvents && out.midiFile().existsAsFile())
     {
@@ -153,6 +172,17 @@ void Song::analyse (Spelling preferred, int ignoreLow, int ignoreHigh)
     for (const auto& c : found) chords.push_back ({ c.time, juce::String (chordName (c.chord, spell)) });
     rebuildSheet();
 }
+
+void Song::setWords (std::vector<SungWord> heard)
+{
+    words = std::move (heard);
+    std::vector<PlayedChord> played;
+    for (const auto& c : chords) played.push_back ({ c.time, c.name.toStdString() });
+    sheet = juce::String::fromUTF8 (buildLyricSheet (words, played).c_str());
+    sheetEdited = true;
+}
+
+void Song::findMelody (int ignoreLow, int ignoreHigh) { melody = melodyTimeline (events, ignoreLow, ignoreHigh); }
 
 // Until words are added the sheet is just the chords, four to a line, with a new line after a long pause.
 void Song::rebuildSheet()

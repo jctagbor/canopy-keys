@@ -5,6 +5,7 @@
 #include "PluginEditor.h"
 #include "Engine/SampleStore.h"
 #include "Engine/Sf3Decompress.h"
+#include "Music/AppSettings.h"
 #include <thread>
 
 namespace canopy
@@ -110,6 +111,7 @@ KeysProcessor::~KeysProcessor()
 {
     stopTimer();
     if (recorder.isRecording()) stopRecording();   // quitting mid-take keeps the take
+    transcriber.cancel();
     loader.removeAllJobs (true, 5000);
     for (auto& r : results) delete r.font;
     for (auto& r : waiting) delete r.font;
@@ -173,6 +175,18 @@ void KeysProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     if (n <= 0) return;
+
+    // Watches how long each block takes against the time there is for it.
+    struct Stopwatch
+    {
+        KeysProcessor& p; const double budget; const juce::int64 start = juce::Time::getHighResolutionTicks();
+        ~Stopwatch()
+        {
+            const double used = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start) / budget;
+            p.audioLoad = juce::jmax ((float) used, p.audioLoad.load() * 0.98f);
+            if (used > 0.95) ++p.lateBlocks;
+        }
+    } stopwatch { *this, n / sr };
 
     rack.installPending();
     for (int i = 0; i < kLayers; ++i) rack.setLayerSettings (i, settingsFor (i));
@@ -482,8 +496,35 @@ void KeysProcessor::pumpRecorder()
 
 juce::String KeysProcessor::liveChordName() const { return chordName (recorder.live.current(), spelling()); }
 
+bool KeysProcessor::showNotes() const { return (bool) apvts.state.getChildWithName ("ui").getProperty ("notes", true); }
+void KeysProcessor::setShowNotes (bool on) { uiState().setProperty ("notes", on, nullptr); stateChanged.sendChangeMessage(); }
+
+const SpeechModel& KeysProcessor::speechModel()
+{
+    const auto id = appSettings().getValue ("speechModel", "best");
+    for (const auto& m : speechModels()) if (id == m.id) return m;
+    return speechModels().front();
+}
+
+void KeysProcessor::writeLyrics (const juce::File& folder)
+{
+    Song s;
+    if (! Song::load (folder, s, false) || ! s.hasVocal()) return;
+    lyricsProblem = {};
+    transcriber.start (s.vocalFile(), folder, speechModel(), appSettings().getValue ("lyricsLanguage"), [this] (bool ok, Transcriber::Result r)
+    {
+        // The song may have been edited or deleted while we listened: start from what's on disk now.
+        Song song;
+        if (ok && Song::load (r.song, song, false)) { song.setWords (std::move (r.words)); song.save(); lyricsReady = r.song; }
+        else if (! ok) lyricsProblem = transcriber.error();
+        stateChanged.sendChangeMessage();
+    });
+    stateChanged.sendChangeMessage();
+}
+
 juce::String KeysProcessor::liveNotesName() const
 {
+    if (! showNotes()) return {};
     juce::StringArray names;
     const auto& n = recorder.live.looseNotes();
     for (int i = 0; i < 128; ++i)
@@ -506,6 +547,8 @@ bool KeysProcessor::startRecording()
 {
     juce::String error;
     const bool ok = recorder.start (error);
+    if (ok && mic.isOn() && ! mic.start (recorder.songFolder().getChildFile ("vocal-raw.wav")))
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Record", "The microphone couldn't start, so only the keys are being recorded.");
     if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Record", error);
     stateChanged.sendChangeMessage();
     return ok;
@@ -515,7 +558,9 @@ void KeysProcessor::stopRecording()
 {
     const bool gaps = recorder.diskFellBehind();
     Song s;
+    const double zero = recorder.startedMs();
     if (! recorder.stop (s)) return;
+    const bool sang = mic.stop (s.vocalFile(), zero, s.length);
     if (s.length <= 0.0)
     {
         s.folder.deleteRecursively();
@@ -527,6 +572,8 @@ void KeysProcessor::stopRecording()
     s.analyse (spelling(), recorder.ignoreLow, recorder.ignoreHigh);
     const bool saved = s.save();
     lastSong = s.folder;
+    // Write the words down straight away if the speech model is already here; otherwise the Songs tab offers it.
+    if (saved && sang && Transcriber::available() && Transcriber::hasModel (speechModel()) && ! transcriber.busy()) writeLyrics (s.folder);
     if (gaps || ! saved)
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Record",
                                                 saved ? "The disk couldn't keep up for a moment, so this recording has a small gap."

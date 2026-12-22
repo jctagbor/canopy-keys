@@ -1,0 +1,36 @@
+name: Tests
+
+# Runs the checks on real Macs and Windows PCs, including the speech model and the update check,
+# which need the internet.
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'macOS' && '-DCMAKE_OSX_ARCHITECTURES=x86_64' || '-A x64' }}
+      - name: Build
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target canopy_chord_test canopy_test canopy_lyrics_test -j4 2>&1 | tee build.log || { grep -E "error" build.log | head -20 | sed 's/^/::error::/'; exit 1; }
+      - name: Chords, lyrics timing
+        run: $(find build -name "canopy_chord_test*" -type f -size +20k | grep -E "canopy_chord_test(.exe)?$" | head -1)
+      - name: The app itself
+        run: |
+          curl -sL -o piano.sf2 https://raw.githubusercontent.com/schellingb/TinySoundFont/master/examples/florestan-subset.sf2
+          "$(find build -type f -size +20k | grep -E "canopy_test(.exe)?$" | head -1)" piano.sf2
+      - name: Words from a voice, with times (downloads the speech models like the app does)
+        run: |
+          T="$(find build -type f -size +20k | grep -E "canopy_lyrics_test(.exe)?$" | head -1)"
+          W=build/_deps/whisper-src/samples/jfk.wav
+          "$T" quick "$W" fellow americans country
+          "$T" best "$W" fellow americans country
