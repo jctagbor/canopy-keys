@@ -73,7 +73,15 @@ void Recorder::capture (const float* left, const float* right, int n)
     if (firstMs.load() < 0.0) firstMs = juce::Time::getMillisecondCounterHiRes();
     const float* chans[] = { left, right };
     // Only count what was stored, so notes and audio stay together even if the disk stalls.
-    if (active->write (chans, n)) written += n; else overflow = true;
+    if (active->write (chans, n)) written += n; else { overflow = true; return; }
+    if (tapping.load())
+    {
+        const auto scope = tapFifo.write (n);
+        int src = 0;
+        auto put = [&] (int start, int count) { for (int i = 0; i < count; ++i, ++src) { tapData[(size_t) (start + i) * 2] = left[src]; tapData[(size_t) (start + i) * 2 + 1] = right[src]; } };
+        put (scope.startIndex1, scope.blockSize1);
+        put (scope.startIndex2, scope.blockSize2);
+    }
 }
 
 // ---------------------------------------------------------------- recording
@@ -134,6 +142,14 @@ bool Recorder::stop (Song& out)
     out = std::move (song);
     song = {};
     return true;
+}
+
+void Recorder::readTap (std::vector<float>& out)
+{
+    const auto scope = tapFifo.read (tapFifo.getNumReady());
+    auto take = [&] (int start, int count) { out.insert (out.end(), tapData.begin() + start * 2, tapData.begin() + (start + count) * 2); };
+    take (scope.startIndex1, scope.blockSize1);
+    take (scope.startIndex2, scope.blockSize2);
 }
 
 double Recorder::recordedSeconds() const { return recording ? (double) written.load() / recordRate : 0.0; }

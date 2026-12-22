@@ -491,6 +491,13 @@ void KeysProcessor::pumpRecorder()
     recorder.ignoreLow = pads ? juce::jmin (a, b) : -1;
     recorder.ignoreHigh = pads ? juce::jmax (a, b) : -1;
     recorder.pump();
+    {
+        StudioScene scene;
+        scene.notes = recorder.live.heldNotes();
+        const auto loose = liveNotesName();
+        scene.chord = loose.isNotEmpty() ? loose : liveChordName();
+        studio.setScene (std::move (scene));
+    }
     if (recorder.isRecording() && recorder.interrupted()) stopRecording();
 }
 
@@ -543,12 +550,16 @@ void KeysProcessor::setSpelling (Spelling s)
     stateChanged.sendChangeMessage();
 }
 
-bool KeysProcessor::startRecording()
+bool KeysProcessor::startRecording (bool withVideo)
 {
     juce::String error;
+    if (withVideo && studio.makingVideo()) return false;
+    recorder.setTap (withVideo);
+    mic.setTap (withVideo && mic.isOn());
     const bool ok = recorder.start (error);
     if (ok && mic.isOn() && ! mic.start (recorder.songFolder().getChildFile ("vocal-raw.wav")))
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Record", "The microphone couldn't start, so only the keys are being recorded.");
+    if (ok && withVideo) studio.startVideo (recorder.songFolder().getChildFile ("video.mp4"), sr);
     if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Record", error);
     stateChanged.sendChangeMessage();
     return ok;
@@ -560,6 +571,7 @@ void KeysProcessor::stopRecording()
     Song s;
     const double zero = recorder.startedMs();
     if (! recorder.stop (s)) return;
+    studio.finishVideo();
     const bool sang = mic.stop (s.vocalFile(), zero, s.length);
     if (s.length <= 0.0)
     {

@@ -89,6 +89,19 @@ void MicRecorder::audioDeviceIOCallbackWithContext (const float* const* in, int 
     if (firstMs.load() < 0.0) firstMs = nowMs - 1000.0 * n / rate.load() - latencyMs.load();   // when this block's first sample was in the air
     const float* chans[] = { d };
     active->write (chans, n);
+    if (tapping.load())
+    {
+        const auto scope = tapFifo.write (n);
+        if (scope.blockSize1 > 0) juce::FloatVectorOperations::copy (tapData.data() + scope.startIndex1, d, scope.blockSize1);
+        if (scope.blockSize2 > 0) juce::FloatVectorOperations::copy (tapData.data() + scope.startIndex2, d + scope.blockSize1, scope.blockSize2);
+    }
+}
+
+void MicRecorder::readTap (std::vector<float>& out)
+{
+    const auto scope = tapFifo.read (tapFifo.getNumReady());
+    out.insert (out.end(), tapData.begin() + scope.startIndex1, tapData.begin() + scope.startIndex1 + scope.blockSize1);
+    out.insert (out.end(), tapData.begin() + scope.startIndex2, tapData.begin() + scope.startIndex2 + scope.blockSize2);
 }
 
 bool MicRecorder::start (const juce::File& rawFile)

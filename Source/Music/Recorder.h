@@ -29,6 +29,9 @@ public:
     bool interrupted() const { return lost.load(); }            // the sample rate changed under us
     double startedMs() const { return firstMs.load(); }         // Time::getMillisecondCounterHiRes at 0:00 of the recording
     double recordedSeconds() const;
+    // A copy of what's being recorded, for the video. Reading appends to `out`.
+    void setTap (bool on) { if (on) tapFifo.reset(); tapping = on; }
+    void readTap (std::vector<float>& out);
     bool diskFellBehind() const { return overflow.load(); }
 
     void pump();                                                // moves MIDI from the audio thread; feeds the chord tracker
@@ -57,6 +60,9 @@ private:
     juce::AudioFormatWriter::ThreadedWriter* active = nullptr;  // guarded by writerLock
     std::atomic<juce::int64> written { 0 };
     std::atomic<double> firstMs { -1.0 };
+    juce::AbstractFifo tapFifo { 1 << 18 };
+    std::vector<float> tapData = std::vector<float> (2 << 18);
+    std::atomic<bool> tapping { false };
     std::atomic<bool> overflow { false }, lost { false };
     bool recording = false;
     double recordRate = 48000.0;

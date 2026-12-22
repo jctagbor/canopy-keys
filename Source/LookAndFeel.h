@@ -155,6 +155,6 @@ public:
         g.drawFittedText (b.getButtonText().toUpperCase(), r.toNearestInt().reduced (5, 0), juce::Justification::centred, 1, 0.6f);
     }
 
-    int getTabButtonBestWidth (juce::TabBarButton&, int) override { return 120; }
+    int getTabButtonBestWidth (juce::TabBarButton&, int) override { return 106; }
 };
 } // namespace canopy

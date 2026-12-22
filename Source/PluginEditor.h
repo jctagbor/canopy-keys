@@ -13,6 +13,7 @@ class PlayTab;
 class LayersTab;
 class SetlistTab;
 class SongsTab;
+class StudioTab;
 class MidiTab;
 class ScrollHost;
 
@@ -70,6 +71,7 @@ private:
     std::unique_ptr<LayersTab> layers;
     std::unique_ptr<SetlistTab> setlist;
     std::unique_ptr<SongsTab> songs;
+    std::unique_ptr<StudioTab> studio;
     std::unique_ptr<MidiTab> midi;
     std::unique_ptr<ScrollHost> layersHost, setlistHost, songsHost, midiHost;
     std::unique_ptr<juce::FileChooser> chooser;

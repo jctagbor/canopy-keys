@@ -23,13 +23,19 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          cmake --build build --config Release --target canopy_chord_test canopy_test canopy_lyrics_test -j4 2>&1 | tee build.log || { grep -E "error" build.log | head -20 | sed 's/^/::error::/'; exit 1; }
+          cmake --build build --config Release --target canopy_chord_test canopy_test canopy_lyrics_test canopy_video_test -j4 2>&1 | tee build.log || { grep -E "error" build.log | head -20 | sed 's/^/::error::/'; exit 1; }
       - name: Chords, lyrics timing
         run: $(find build -name "canopy_chord_test*" -type f -size +20k | grep -E "canopy_chord_test(.exe)?$" | head -1)
       - name: The app itself
         run: |
           curl -sL -o piano.sf2 https://raw.githubusercontent.com/schellingb/TinySoundFont/master/examples/florestan-subset.sf2
           "$(find build -type f -size +20k | grep -E "canopy_test(.exe)?$" | head -1)" piano.sf2
+      - name: A tutorial video, written and read back
+        run: |
+          "$(find build -type f -size +20k | grep -E "canopy_video_test(.exe)?$" | head -1)" out.mp4 still.png
+          if [ "${{ runner.os }}" = macOS ]; then brew install -q ffmpeg > /dev/null 2>&1; else choco install ffmpeg -y --no-progress > /dev/null; fi
+          ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames,duration,sample_rate,channels -of default=nw=1 out.mp4
+          ffmpeg -v info -i out.mp4 -af volumedetect -f null - 2>&1 | grep -E "max_volume|mean_volume"
       - name: Words from a voice, with times (downloads the speech models like the app does)
         run: |
           T="$(find build -type f -size +20k | grep -E "canopy_lyrics_test(.exe)?$" | head -1)"

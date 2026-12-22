@@ -1273,6 +1273,7 @@ public:
 
 } // namespace canopy
 #include "SongsTab.h"
+#include "Studio/StudioTab.h"
 namespace canopy
 {
 // ---------------------------------------------------------------- MIDI & LINK tab
@@ -1602,6 +1603,7 @@ KeysEditor::KeysEditor (KeysProcessor& p) : AudioProcessorEditor (&p), processor
     layers = std::make_unique<LayersTab> (*this);
     setlist = std::make_unique<SetlistTab> (*this);
     songs = std::make_unique<SongsTab> (*this);
+    if (Camera::supported()) studio = std::make_unique<StudioTab> (*this);
     midi = std::make_unique<MidiTab> (*this);
     layersHost = std::make_unique<ScrollHost> (*layers, [this] (int w, int) { return layers->contentHeight (w); });
     setlistHost = std::make_unique<ScrollHost> (*setlist, [this] (int w, int h) { return setlist->contentHeight (w, h); });
@@ -1611,6 +1613,7 @@ KeysEditor::KeysEditor (KeysProcessor& p) : AudioProcessorEditor (&p), processor
     tabs.addTab ("Layers", col::bg, layersHost.get(), false);
     tabs.addTab ("Setlist", col::bg, setlistHost.get(), false);
     tabs.addTab ("Songs", col::bg, songsHost.get(), false);
+    if (studio != nullptr) tabs.addTab ("Studio", col::bg, studio.get(), false);
     tabs.addTab (isMobileDevice() ? "MIDI & Setup" : "MIDI & Link", col::bg, midiHost.get(), false);
     tabs.setTabBarDepth (36);
     addAndMakeVisible (root);
@@ -1702,7 +1705,7 @@ void KeysEditor::resized()
     tabs.setBounds (r);
     fullScreen.setVisible (canGoFullScreen() && r.getWidth() >= 740);
     update.setBounds (r.getRight() - (fullScreen.isVisible() ? 118 + 156 : 158), r.getY() + 4, 150, tabs.getTabBarDepth() - 8);
-    if (update.getX() < 5 * 122) update.setBounds (juce::Rectangle<int> (r.getWidth(), 28).withPosition (r.getX(), r.getBottom() - 28).reduced (8, 0));
+    if (update.getX() < 6 * 108) update.setBounds (juce::Rectangle<int> (r.getWidth(), 28).withPosition (r.getX(), r.getBottom() - 28).reduced (8, 0));
     fullScreen.setBounds (r.getRight() - 118, r.getY() + 4, 108, tabs.getTabBarDepth() - 8);
 }
 

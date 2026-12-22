@@ -7,6 +7,7 @@
 #include "Music/Recorder.h"
 #include "Music/MicRecorder.h"
 #include "Music/Transcriber.h"
+#include "Studio/Studio.h"
 #include <atomic>
 #include <array>
 #include <memory>
@@ -153,6 +154,7 @@ public:
     Recorder recorder;
     MicRecorder mic;
     Transcriber transcriber;
+    StudioEngine studio { recorder, mic };
     bool showNotes() const;                            // display single notes too, or chords only
     void setShowNotes (bool on);
     void writeLyrics (const juce::File& songFolder);   // listens to that song's voice recording (downloads the model first if needed)
@@ -164,7 +166,7 @@ public:
     juce::String liveNotesName() const;                // "C4" or "C4  E4" when the keys struck aren't a chord, else ""
     Spelling spelling() const;                         // sharps / flats choice, saved with the session
     void setSpelling (Spelling s);
-    bool startRecording();                             // false (with an alert) if the file can't be created
+    bool startRecording (bool withVideo = false);                             // false (with an alert) if the file can't be created
     void stopRecording();                              // analyses the chords, saves the song, sets lastSong
     juce::File lastSong;                               // folder of the newest recording this session
     NoteSet replayNotes;                               // lit on the keyboard while a recording plays back

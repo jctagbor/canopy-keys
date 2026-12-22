@@ -32,6 +32,8 @@ music = ["Chords.cpp", "Song.cpp", "Recorder.cpp", "Lyrics.cpp", "AppSettings.cp
 music_h = ["Chords.h", "Song.h", "Recorder.h", "Lyrics.h", "AppSettings.h", "MicRecorder.h", "Transcriber.h", "Updater.h"]
 app = ["PluginProcessor.cpp", "PluginEditor.cpp"]
 app_h = ["PluginProcessor.h", "PluginEditor.h", "LookAndFeel.h", "SongsTab.h"]
+studio = ["Studio.cpp", "Video_none.cpp"]
+studio_h = ["Studio.h", "Video.h", "StudioTab.h"]
 
 def file_el(path, compile_=True, resource=False):
     name = os.path.basename(path)
@@ -50,6 +52,12 @@ for f in music:
     files.append(file_el(os.path.join(root, "Source", "Music", f)))
 for f in music_h:
     files.append(file_el(os.path.join(root, "Source", "Music", f), compile_=False))
+files.append('      </GROUP>')
+files.append('      <GROUP id="%s" name="Studio">' % fid("grp-studio"))
+for f in studio:
+    files.append(file_el(os.path.join(root, "Source", "Studio", f)))
+for f in studio_h:
+    files.append(file_el(os.path.join(root, "Source", "Studio", f), compile_=False))
 files.append('      </GROUP>')
 for f in app:
     files.append(file_el(os.path.join(root, "Source", f)).replace("        ", "      ", 1))

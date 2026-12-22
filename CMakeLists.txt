@@ -60,6 +60,8 @@ juce_add_plugin(CanopyKeys
     BUNDLE_ID "com.tagboraudio.canopykeys"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
+    CAMERA_PERMISSION_ENABLED TRUE
+    CAMERA_PERMISSION_TEXT "Canopy Keys shows your face and hands in the tutorial videos you record. Videos stay on this computer."
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Canopy Keys records your singing next to the keys, and writes down the words. The recording stays on this computer."
     NEEDS_MIDI_OUTPUT TRUE
@@ -91,7 +93,15 @@ set(CANOPY_MUSIC_SOURCES
     Source/Music/AppSettings.cpp
     Source/Music/MicRecorder.cpp
     Source/Music/Transcriber.cpp
-    Source/Music/Updater.cpp)
+    Source/Music/Updater.cpp
+    Source/Studio/Studio.cpp
+    Source/Studio/Video_none.cpp)
+if(APPLE)
+    enable_language(OBJCXX)
+    list(APPEND CANOPY_MUSIC_SOURCES Source/Studio/Video_mac.mm)
+elseif(WIN32)
+    list(APPEND CANOPY_MUSIC_SOURCES Source/Studio/Video_windows.cpp)
+endif()
 
 # Lyrics from singing: whisper.cpp, on the processor (no GPU or network needed once the model is there).
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
@@ -102,6 +112,12 @@ include(FetchContent)
 FetchContent_Declare(whisper GIT_REPOSITORY https://github.com/ggml-org/whisper.cpp.git GIT_TAG v1.9.6 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(whisper)
 set(CANOPY_LIBS juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography whisper)
+if(APPLE)
+    list(APPEND CANOPY_LIBS "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
+elseif(WIN32)
+    list(APPEND CANOPY_LIBS mfplat mfreadwrite mfuuid mf ole32 delayimp)
+    add_link_options(/DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll /DELAYLOAD:mf.dll)
+endif()
 # stb_vorbis (public domain Ogg Vorbis decoder, for .sf3): third-party C, built without warnings.
 if(MSVC)
     set_source_files_properties(Source/Engine/stb_vorbis.c PROPERTIES COMPILE_OPTIONS "/W0" COMPILE_DEFINITIONS "STB_VORBIS_NO_PUSHDATA_API")
@@ -187,3 +203,11 @@ target_compile_definitions(canopy_lyrics_test PRIVATE ${CANOPY_DEFS} JUCE_MODAL_
 target_link_libraries(canopy_lyrics_test PRIVATE ${CANOPY_LIBS} juce::juce_recommended_config_flags)
 juce_generate_juce_header(canopy_lyrics_test)
 set_target_properties(canopy_lyrics_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+# Video test: composes frames from test pictures, writes a real .mp4 on Mac/Windows, saves a still.
+juce_add_console_app(canopy_video_test PRODUCT_NAME "canopy_video_test")
+target_sources(canopy_video_test PRIVATE Source/Studio/VideoTest.cpp ${CANOPY_MUSIC_SOURCES})
+target_compile_definitions(canopy_video_test PRIVATE ${CANOPY_DEFS} "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
+target_link_libraries(canopy_video_test PRIVATE ${CANOPY_LIBS} juce::juce_recommended_config_flags)
+juce_generate_juce_header(canopy_video_test)
+set_target_properties(canopy_video_test PROPERTIES EXCLUDE_FROM_ALL TRUE)

@@ -27,6 +27,12 @@ public:
     bool stop (const juce::File& dest, double zeroMs, double length);
     bool isRecording() const { return recording; }
 
+    // A copy of what's being recorded, for the video. Reading appends to `out`.
+    void setTap (bool on) { if (on) tapFifo.reset(); tapping = on; }
+    void readTap (std::vector<float>& out);
+    double startedMs() const { return firstMs.load(); }        // -1 until the first sound arrives
+    double sampleRate() const { return rate.load(); }
+
     static bool alignFile (const juce::File& raw, const juce::File& dest, double offsetSeconds, double length);
 
 private:
@@ -43,6 +49,9 @@ private:
     juce::SpinLock writerLock;
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
     juce::AudioFormatWriter::ThreadedWriter* active = nullptr;
+    juce::AbstractFifo tapFifo { 1 << 18 };
+    std::vector<float> tapData = std::vector<float> (1 << 18);
+    std::atomic<bool> tapping { false };
     juce::AudioBuffer<float> mono;
     juce::File raw;
     bool recording = false;
