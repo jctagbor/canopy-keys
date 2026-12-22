@@ -4,7 +4,9 @@ project(CanopyKeys VERSION 1.5.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
-set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build a universal Mac binary")
+if(APPLE)   # elsewhere this would confuse the speech library about the processor and make it slow
+    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build a universal Mac binary")
+endif()
 
 # JUCE: use a local checkout if present (./JUCE), otherwise fetch it.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")

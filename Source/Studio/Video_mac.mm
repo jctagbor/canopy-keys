@@ -1,11 +1,13 @@
 // Canopy Keys - cameras and video files on the Mac (AVFoundation).
 // Copyright (c) 2026 John Carl Tagbor (Tagbor Audio). MIT License.
 
-#include "Video.h"
-#if JUCE_MAC
+// Apple's headers have their own Point and Component: read them first, and keep JUCE's names prefixed.
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#define DONT_SET_USING_JUCE_NAMESPACE 1
+#include "Video.h"
+#if JUCE_MAC
 
 @interface CanopyFrameSink : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
 {
