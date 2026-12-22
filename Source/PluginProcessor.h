@@ -4,6 +4,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "Engine/LayerRack.h"
+#include "Music/Recorder.h"
 #include <atomic>
 #include <array>
 #include <memory>
@@ -144,7 +145,20 @@ public:
     bool linkUsesVirtualPort() const { return virtualPort; }
     void sendLinkTest();                               // sends a middle C blip to the link
 
+    // ---- Chords, recording and replay (message thread)
+    Recorder recorder;
+    void pumpRecorder();                               // timer + editor: feeds the live chord display
+    juce::String liveChordName() const;                // "" until something has been played
+    Spelling spelling() const;                         // sharps / flats choice, saved with the session
+    void setSpelling (Spelling s);
+    bool startRecording();                             // false (with an alert) if the file can't be created
+    void stopRecording();                              // analyses the chords, saves the song, sets lastSong
+    juce::File lastSong;                               // folder of the newest recording this session
+    NoteSet replayNotes;                               // lit on the keyboard while a recording plays back
+    juce::String replayChord;
+
     // ---- Misc
+    juce::ValueTree uiState() { return apvts.state.getOrCreateChildWithName ("ui", nullptr); }
     void uiPanic();
     void uiAllNotesOff();
     double currentSampleRate() const { return sr; }

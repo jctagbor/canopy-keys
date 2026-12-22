@@ -1,4 +1,4 @@
-**Canopy Keys 1.3.0** — SoundFont instrument rack for live keys players, by John Carl Tagbor.
+**Canopy Keys 1.4.0** — SoundFont instrument rack for live keys players, by John Carl Tagbor.
 
 **Download:**
 - `…-mac.dmg` — Apple Silicon + Intel, macOS 11+. Standalone app + AU (MainStage / Logic) + VST3.
@@ -8,6 +8,14 @@
 > Mac: this is an unsigned community build, so the first time macOS will say it can't verify the developer — right-click the installer → Open → Open.
 >
 > Android: open the .apk on the phone (from Files / Downloads) and allow "Install unknown apps" for that app when asked. If an older Canopy Keys build won't update with "App not installed", uninstall it first.
+
+**1.4.0: see your chords, record, write, print**
+- **Chord display.** The chord you're playing, in big letters above the keyboard: F#7, C5, Dm7/G, Cadd9 and so on, with inversions as slash chords. Broken chords under the sustain pedal are gathered into one name. Choose automatic, sharps or flats.
+- **Record.** One button records audio and MIDI together. Play a recording back and the keys and chords light up again.
+- **Songs tab.** Every chord you played, in order, on a timeline you can edit. Add your words with chords in [brackets], or start a song from a blank page.
+- **Print.** A clean chord sheet with title, writer and key, as a PDF or straight to your PDF viewer's Print command. US Letter or A4. Export the .wav and .mid too.
+- **Full screen** in the standalone app (button at the top right, or F11; Esc leaves). Everything scales up with the window, which can now be maximised or resized, in a DAW too.
+- In full screen, Esc leaves full screen; the PANIC button still stops all sound.
 
 **1.3.0: Android, and a layout that fits any screen**
 - **Android app.** The full rack — 8 layers, setlist, MIDI learn, Canopy Link output, reverb/chorus, disk streaming — on phones and tablets, with low-latency audio (AAudio via Oboe).
@@ -32,7 +40,7 @@
 - New **Master tune** (MIDI & Link → Engine): shift every layer together, ±100 cents, double-click to return to A=440. Saved with setlist items.
 - Clear messages for files that can't load: an incomplete download now says how big the file should be.
 
-**In this release**
+**Everything it does**
 - Up to 8 `.sf2` / `.sf3` SoundFonts at once, each with its own preset, key range, velocity range, transpose, fine tune, level, pan and MIDI channel
 - Drag-and-drop loading on a background thread; the rack keeps playing while a big font loads
 - Lock-free, allocation-free audio thread with pre-allocated voices: latency = your audio interface buffer

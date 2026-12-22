@@ -24,6 +24,12 @@ static void styleLabel (juce::Label& l, float size, bool bold, juce::Colour c, j
     l.setJustificationType (j);
 }
 
+static juce::String clockText (double secs)
+{
+    const int s = (int) juce::jmax (0.0, secs);
+    return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
+}
+
 static void askForText (juce::Component* parent, const juce::String& title, const juce::String& prompt, const juce::String& initial,
                         std::function<void (const juce::String&)> onOk)
 {
@@ -164,11 +170,13 @@ public:
     void drawWhiteNote (int midiNoteNumber, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver,
                         juce::Colour lineColour, juce::Colour textColour) override
     {
+        isDown = isDown || proc.replayNotes[(size_t) midiNoteNumber];   // lit by a recording playing back
         MidiKeyboardComponent::drawWhiteNote (midiNoteNumber, g, area, isDown, isOver, lineColour, textColour);
         overlay (midiNoteNumber, g, area);
     }
     void drawBlackNote (int midiNoteNumber, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour noteFillColour) override
     {
+        isDown = isDown || proc.replayNotes[(size_t) midiNoteNumber];
         MidiKeyboardComponent::drawBlackNote (midiNoteNumber, g, area, isDown, isOver, noteFillColour);
         overlay (midiNoteNumber, g, area);
     }
@@ -327,11 +335,111 @@ public:
     std::unique_ptr<BA> muteAtt, soloAtt;
 };
 
+// ---------------------------------------------------------------- chord display + record button
+class ChordBar : public juce::Component, private juce::Timer
+{
+public:
+    ChordBar (KeysEditor& e) : ed (e), p (e.processor)
+    {
+        record.onClick = [this] { if (p.recorder.isRecording()) p.stopRecording(); else p.startRecording(); tick(); };
+        record.setTooltip ("Record what you play: audio, notes and chords");
+        addAndMakeVisible (record);
+        open.setButtonText ("Open song");
+        open.setTooltip ("Add words to the recording you just made, or print it");
+        open.onClick = [this] { ed.showSongs(); };
+        addChildComponent (open);
+        spell.setTooltip ("How black keys are named: automatic, sharps or flats");
+        spell.onClick = [this] { p.setSpelling ((Spelling) (((int) p.spelling() + 1) % 3)); tick(); };
+        addAndMakeVisible (spell);
+        setMouseClickGrabsKeyboardFocus (false);
+        startTimerHz (30);
+        tick();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (col::panel);
+        g.fillRoundedRectangle (r, 8.0f);
+        g.setColour (p.recorder.isRecording() ? col::danger : lit ? col::accent : col::line);
+        g.drawRoundedRectangle (r, 8.0f, p.recorder.isRecording() || lit ? 2.0f : 1.0f);
+        const auto area = textArea;
+        if (chord.isEmpty())
+        {
+            g.setColour (col::muted);
+            g.setFont (font (12.5f));
+            g.drawFittedText (isMobileDevice() ? "Play a chord and its name shows here."
+                                               : "Play a chord and its name shows here.  Drop .sf2 / .sf3 files anywhere on this window.\nGold keys = Canopy Pads zone (silent here, handed to Pads).",
+                              area, juce::Justification::centred, 3, 0.8f);
+            return;
+        }
+        const float big = juce::jmin ((float) area.getHeight() * 0.86f, 64.0f);
+        const float w = juce::GlyphArrangement::getStringWidth (font (big, true), chord);
+        const float size = w > (float) area.getWidth() ? big * (float) area.getWidth() / w : big;
+        g.setColour (lit ? col::text : col::muted.withAlpha (0.7f));
+        g.setFont (font (size, true));
+        g.drawText (chord, area, juce::Justification::centred, false);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (8, 0);
+        const bool narrow = getWidth() < 560;
+        const int bh = juce::jmin (38, getHeight() - 12);
+        const int side = narrow ? 92 : 214;
+        auto right = r.removeFromRight (side);
+        auto left = r.removeFromLeft (narrow ? 52 : side);
+        spell.setBounds (left.removeFromLeft (narrow ? 48 : 64).withSizeKeepingCentre (narrow ? 48 : 64, juce::jmin (30, bh)));
+        if (narrow)
+        {
+            auto col = right.withSizeKeepingCentre (side, juce::jmin (getHeight() - 8, open.isVisible() ? 74 : bh));
+            if (open.isVisible()) { open.setBounds (col.removeFromBottom (col.getHeight() / 2 - 2)); col.removeFromBottom (4); }
+            record.setBounds (col);
+        }
+        else
+        {
+            record.setBounds (right.removeFromRight (106).withSizeKeepingCentre (106, bh));
+            right.removeFromRight (6);
+            open.setBounds (right.withSizeKeepingCentre (right.getWidth(), bh));
+        }
+        textArea = r.reduced (6, 2);
+    }
+
+private:
+    void timerCallback() override { tick(); }
+    void tick()
+    {
+        p.pumpRecorder();
+        const bool rec = p.recorder.isRecording(), replay = p.recorder.isPlaying();
+        const auto name = replay && p.replayChord.isNotEmpty() ? p.replayChord : p.liveChordName();
+        const bool nowLit = name.isNotEmpty() && (replay ? p.replayNotes.any() : p.recorder.live.sounding());
+        const juce::String recText = rec ? "Stop  " + clockText (p.recorder.recordedSeconds()) : juce::String ("Record");
+        if (record.getButtonText() != recText)
+        {
+            record.setButtonText (recText);
+            record.setColour (juce::TextButton::buttonColourId, rec ? col::danger : col::danger.withAlpha (0.45f));
+        }
+        const bool canOpen = ! rec && p.lastSong != juce::File();
+        if (open.isVisible() != canOpen) { open.setVisible (canOpen); resized(); }
+        const int s = (int) p.spelling();
+        const juce::String st = s == 1 ? "C#" : s == 2 ? "Db" : "# / b";
+        if (spell.getButtonText() != st) spell.setButtonText (st);
+        if (name != chord || nowLit != lit || rec != wasRec) { chord = name; lit = nowLit; wasRec = rec; repaint(); }
+    }
+
+    KeysEditor& ed;
+    KeysProcessor& p;
+    juce::TextButton record, open, spell;
+    juce::String chord;
+    bool lit = false, wasRec = false;
+    juce::Rectangle<int> textArea;
+};
+
 // ---------------------------------------------------------------- PLAY tab
 class PlayTab : public juce::Component
 {
 public:
-    PlayTab (KeysEditor& e) : ed (e), p (e.processor), keyboard (e.processor)
+    PlayTab (KeysEditor& e) : ed (e), p (e.processor), chordBar (e), keyboard (e.processor)
     {
         title.setText ("CANOPY KEYS", juce::dontSendNotification);
         styleLabel (title, 22.0f, true, col::text);
@@ -381,10 +489,7 @@ public:
         keepDragsLocal (stripHolder);
         addAndMakeVisible (keyboard);
         keyboard.setScrollButtonWidth (28);
-        hint.setText (isMobileDevice() ? "Tap a layer's name to load a SoundFont. Gold keys = Canopy Pads zone (silent here, handed to Pads)."
-                                       : "Drop .sf2 / .sf3 files anywhere on this window. Gold keys = Canopy Pads zone (silent here, handed to Pads).", juce::dontSendNotification);
-        styleLabel (hint, 11.0f, false, col::muted, juce::Justification::centred);
-        addAndMakeVisible (hint);
+        addAndMakeVisible (chordBar);
     }
 
     void refresh()
@@ -408,6 +513,7 @@ public:
         const auto imp = p.importStatus();
         if (imp.isNotEmpty()) { link.setText (imp, juce::dontSendNotification); link.setColour (juce::Label::textColourId, col::gold); importShown = true; }
         else if (importShown) { importShown = false; link.setColour (juce::Label::textColourId, col::accent); refresh(); }
+        if (p.replayNotes != shownReplay) { shownReplay = p.replayNotes; keyboard.repaint(); }
         const float pk = p.outputPeak.load();
         if (std::abs (pk - lastPeak) > 0.01f) { lastPeak = pk; repaint (meter); }
     }
@@ -457,8 +563,9 @@ public:
 
             r.removeFromTop (4);
             layoutKeyboard (r.removeFromBottom (74), false);
-            hint.setVisible (true);
-            hint.setBounds (r.removeFromBottom (18));
+            r.removeFromBottom (6);
+            chordBar.setBounds (r.removeFromBottom (juce::jlimit (60, 84, r.getHeight() / 6)));
+            r.removeFromBottom (4);
             layoutStrips (r, juce::jmin (52, r.getHeight() / kLayers));
             return;
         }
@@ -485,7 +592,7 @@ public:
             stream.setBounds (r.removeFromTop (16));
             meter = r.removeFromTop (12).withTrimmedTop (4).reduced (5, 0);
             r.removeFromTop (4);
-            layoutKeyboard (r.removeFromBottom (juce::jlimit (96, 140, r.getHeight() / 5)), true);
+            layoutKeyboard (r.removeFromBottom (juce::jlimit (96, 140, r.getHeight() / 5)), isMobileDevice());
         }
         else
         {
@@ -509,9 +616,10 @@ public:
             stream.setBounds (top.removeFromTop (16));
             meter = top.removeFromTop (12).withTrimmedTop (3).withTrimmedLeft (60);
             r.removeFromTop (4);
-            layoutKeyboard (r.removeFromBottom (r.getHeight() < 360 ? 84 : 104), true);
+            layoutKeyboard (r.removeFromBottom (r.getHeight() < 360 ? 84 : 104), isMobileDevice());
         }
-        hint.setVisible (false);
+        r.removeFromBottom (4);
+        chordBar.setBounds (r.removeFromBottom (narrow ? 82 : r.getHeight() < 260 ? 48 : 64));
         r.removeFromBottom (4);
         layoutStrips (r, narrow ? 78 : 48);
     }
@@ -542,14 +650,16 @@ public:
 
     KeysEditor& ed;
     KeysProcessor& p;
-    juce::Label title, subtitle, latency, voices, stream, link, hint;
+    juce::Label title, subtitle, latency, voices, stream, link;
     juce::TextButton add, allOff, panic, settings;
     Knob master { "MASTER" }, reverb { "REVERB" }, chorus { "CHORUS" };
     std::unique_ptr<SA> masterAtt, reverbAtt, chorusAtt;
     juce::OwnedArray<LayerStrip> strips;
     juce::Viewport stripView;
     juce::Component stripHolder;
+    ChordBar chordBar;
     ZoneKeyboard keyboard;
+    NoteSet shownReplay;
     bool keyboardPlaced = false;
     bool importShown = false;
     juce::Rectangle<int> meter;
@@ -871,13 +981,13 @@ static juce::File chosenFileToRead (const juce::FileChooser& fc)
    #endif
 }
 
-static void saveToChosenFile (const juce::FileChooser& fc, const std::function<void (const juce::File&)>& write)
+static void saveToChosenFile (const juce::FileChooser& fc, const std::function<void (const juce::File&)>& write, const juce::String& extension = "json")
 {
    #if JUCE_ANDROID
     const auto url = fc.getURLResult();
     if (url.isEmpty()) return;
     if (url.isLocalFile()) { write (url.getLocalFile()); return; }
-    auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("canopy-save.json");
+    auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("canopy-save." + extension);
     tmp.deleteFile();
     write (tmp);
     auto out = juce::AndroidDocument::fromDocument (url).createOutputStream();
@@ -891,7 +1001,7 @@ static void saveToChosenFile (const juce::FileChooser& fc, const std::function<v
     out->flush();
    #else
     const auto f = fc.getResult();
-    if (f != juce::File()) write (f.withFileExtension ("json"));
+    if (f != juce::File()) write (f.withFileExtension (extension));
    #endif
 }
 
@@ -1041,6 +1151,10 @@ public:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
+} // namespace canopy
+#include "SongsTab.h"
+namespace canopy
+{
 // ---------------------------------------------------------------- MIDI & LINK tab
 class MidiTab : public juce::Component
 {
@@ -1358,24 +1472,49 @@ KeysEditor::KeysEditor (KeysProcessor& p) : AudioProcessorEditor (&p), processor
     play = std::make_unique<PlayTab> (*this);
     layers = std::make_unique<LayersTab> (*this);
     setlist = std::make_unique<SetlistTab> (*this);
+    songs = std::make_unique<SongsTab> (*this);
     midi = std::make_unique<MidiTab> (*this);
     layersHost = std::make_unique<ScrollHost> (*layers, [this] (int w, int) { return layers->contentHeight (w); });
     setlistHost = std::make_unique<ScrollHost> (*setlist, [this] (int w, int h) { return setlist->contentHeight (w, h); });
+    songsHost = std::make_unique<ScrollHost> (*songs, [this] (int w, int h) { return songs->contentHeight (w, h); });
     midiHost = std::make_unique<ScrollHost> (*midi, [this] (int w, int) { return midi->contentHeight (w); });
     tabs.addTab ("Play", col::bg, play.get(), false);
     tabs.addTab ("Layers", col::bg, layersHost.get(), false);
     tabs.addTab ("Setlist", col::bg, setlistHost.get(), false);
+    tabs.addTab ("Songs", col::bg, songsHost.get(), false);
     tabs.addTab (isMobileDevice() ? "MIDI & Setup" : "MIDI & Link", col::bg, midiHost.get(), false);
     tabs.setTabBarDepth (36);
-    addAndMakeVisible (tabs);
+    addAndMakeVisible (root);
+    root.addAndMakeVisible (tabs);
 
     footer.setText ("Canopy Keys " + juce::String (JucePlugin_VersionString) + "  -  Tagbor Audio  -  made by John Carl Tagbor  -  free & open source", juce::dontSendNotification);
     styleLabel (footer, 11.0f, false, col::muted, juce::Justification::centred);
-    addAndMakeVisible (footer);
+    root.addAndMakeVisible (footer);
+
+    // Full screen belongs to the standalone app; inside a DAW the host owns the window (drag its corner instead).
+    fullScreen.setButtonText ("Full screen");
+    fullScreen.setTooltip ("Fill the whole screen (F11, or Esc to leave)");
+    fullScreen.onClick = [this] { toggleFullScreen(); };
+    root.addChildComponent (fullScreen);
+    fullScreen.setVisible (canGoFullScreen());
 
     processor.stateChanged.addChangeListener (this);
     changeListenerCallback (nullptr);
-    setSize (1000, 700);
+    if (isMobileDevice()) setSize (1000, 700);
+    else
+    {
+        // Any size you like, remembered with the session; the first time, 1000 x 760 if the screen has room.
+        setResizable (true, ! canGoFullScreen());
+        setResizeLimits (760, 560, 8000, 6000);
+        int maxW = 8000, maxH = 6000;
+        if (const auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        {
+            maxW = juce::jmax (760, d->userArea.getWidth() - 20);
+            maxH = juce::jmax (560, d->userArea.getHeight() - 50);
+        }
+        const auto ui = processor.uiState();
+        setSize (juce::jlimit (760, maxW, (int) ui.getProperty ("width", 1000)), juce::jlimit (560, maxH, (int) ui.getProperty ("height", 760)));
+    }
     setWantsKeyboardFocus (true);
     startTimerHz (12);
 }
@@ -1408,13 +1547,57 @@ juce::Rectangle<int> KeysEditor::safeArea() const
 void KeysEditor::resized()
 {
     auto r = safeArea();
+    // On a big window or full screen everything grows, so it can be read from the bench.
+    const float scale = isMobileDevice() ? 1.0f : juce::jlimit (1.0f, 4.0f, juce::jmin ((float) r.getWidth() / 1000.0f, (float) r.getHeight() / 740.0f));
+    root.setTransform (juce::AffineTransform::scale (scale));
+    root.setBounds (getLocalBounds().withSize ((int) std::ceil ((float) getWidth() / scale), (int) std::ceil ((float) getHeight() / scale)));
+    if (scale > 1.0f) r = root.getLocalBounds();
     contentArea = r;
     const bool compact = compactLayout();
     footer.setVisible (! compact);
     if (! compact) footer.setBounds (r.removeFromBottom (20));
     tabs.setTabBarDepth (compact ? 42 : 36);
     tabs.setBounds (r);
+    fullScreen.setVisible (canGoFullScreen() && r.getWidth() >= 740);
+    fullScreen.setBounds (r.getRight() - 118, r.getY() + 4, 108, tabs.getTabBarDepth() - 8);
 }
+
+// ---- full screen (standalone, desktop)
+bool KeysEditor::canGoFullScreen() const { return ! isMobileDevice() && juce::JUCEApplicationBase::isStandaloneApp(); }
+
+bool KeysEditor::isFullScreen() const
+{
+    return canGoFullScreen() && juce::Desktop::getInstance().getKioskModeComponent() != nullptr;
+}
+
+void KeysEditor::toggleFullScreen()
+{
+    if (! canGoFullScreen()) return;
+    const bool on = ! isFullScreen();
+    juce::Desktop::getInstance().setKioskModeComponent (on ? getTopLevelComponent() : nullptr, false);
+    fullScreen.setButtonText (on ? "Exit full screen" : "Full screen");
+    grabKeyboardFocus();
+}
+
+void KeysEditor::parentHierarchyChanged()
+{
+    // The standalone window comes with minimise and close only; give it maximise too.
+    if (canGoFullScreen())
+        if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<juce::DocumentWindow> (w)]
+            {
+                if (safe != nullptr) safe->setTitleBarButtonsRequired (juce::DocumentWindow::allButtons, false);
+            });
+}
+
+void KeysEditor::showSongs()
+{
+    songs->reload (processor.lastSong);
+    tabs.setCurrentTabIndex (3);
+}
+
+void KeysEditor::showSongPage() { songs->setPageView (true); }
+void KeysEditor::showTab (int index) { tabs.setCurrentTabIndex (index); }
 
 void KeysEditor::showDeviceSettings()
 {
@@ -1440,6 +1623,7 @@ void KeysEditor::changeListenerCallback (juce::ChangeBroadcaster*)
     play->refresh();
     layers->refresh();
     setlist->refresh();
+    songs->refresh();
     midi->refresh();
 }
 
@@ -1466,16 +1650,28 @@ void KeysEditor::timerCallback()
     }
    #endif
     play->tick();
+    if (! isMobileDevice() && ! isFullScreen())
+    {
+        auto* w = findParentComponentOfClass<juce::ResizableWindow>();
+        if (w == nullptr || ! w->isFullScreen())   // remember the size it had before maximising
+        {
+            auto ui = processor.uiState();
+            ui.setProperty ("width", getWidth(), nullptr);
+            ui.setProperty ("height", getHeight(), nullptr);
+        }
+    }
     // Learn buttons change state from the audio thread; keep the labels honest.
     static int slow = 0;
     if (++slow % 6 == 0) { layers->refresh(); midi->refresh(); }
     play->keyboard.highlightLayer = tabs.getCurrentTabIndex() == 1 ? layers->current : -1;
 }
 
-// Computer keys: Esc = panic, [ ] = setlist, everything else goes to the on-screen keyboard
+// Computer keys: Esc = panic (in full screen: leave it), F11 = full screen, [ ] = setlist, everything else goes to the on-screen keyboard
 // (A W S E D F T G Y H U J = C..B, Z/X octave down/up) so a laptop works with no MIDI keyboard.
 bool KeysEditor::keyPressed (const juce::KeyPress& k)
 {
+    if (k == juce::KeyPress (juce::KeyPress::F11Key) || k == juce::KeyPress ('f', juce::ModifierKeys::commandModifier | juce::ModifierKeys::ctrlModifier, 0)) { toggleFullScreen(); return canGoFullScreen(); }
+    if (k == juce::KeyPress::escapeKey && isFullScreen()) { toggleFullScreen(); return true; }
     if (k == juce::KeyPress::escapeKey) { processor.uiPanic(); return true; }
     if (k.getTextCharacter() == '[') { processor.prevItem(); return true; }
     if (k.getTextCharacter() == ']') { processor.nextItem(); return true; }

@@ -152,7 +152,7 @@ public:
         g.fillRoundedRectangle (r.reduced (2.0f, 3.0f), 7.0f);
         g.setColour (front ? col::accent : col::muted);
         g.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
-        g.drawText (b.getButtonText().toUpperCase(), r, juce::Justification::centred);
+        g.drawFittedText (b.getButtonText().toUpperCase(), r.toNearestInt().reduced (5, 0), juce::Justification::centred, 1, 0.6f);
     }
 
     int getTabButtonBestWidth (juce::TabBarButton&, int) override { return 120; }

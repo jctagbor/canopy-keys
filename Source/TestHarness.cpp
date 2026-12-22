@@ -152,6 +152,87 @@ int main (int argc, char** argv)
         CHECK (! p.isLayerLoaded (1), "layer cleared");
         p.uiPanic();
         pump (200);
+
+        // Record four chords, check audio + MIDI + chord timeline, edit, print, replay.
+        printf ("Record, chords, chord sheet\n");
+        p.setParamPlain (ID::padsilent, 1.0f);
+        CHECK (p.startRecording(), "recording started");
+        const int chords[4][4] = { { 43, 59, 62, 67 }, { 42, 57, 62, 69 }, { 40, 55, 59, 64 }, { 48, 55, 60, 64 } };
+        const int perSecond = (int) (48000 / 256);
+        auto play = [&] (int blocks) { for (int i = 0; i < blocks; ++i) { p.processBlock (buf, midi); midi.clear(); if (i % 20 == 0) pump (1); } };
+        juce::String liveSeen;
+        float loudest = 0.0f;
+        for (auto& c : chords)
+        {
+            for (int n : c) midi.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 90), 10);
+            midi.addEvent (juce::MidiMessage::noteOn (1, 26, (juce::uint8) 90), 12);   // pad-zone drone key: must not affect chords
+            play (perSecond);
+            loudest = juce::jmax (loudest, buf.getMagnitude (0, 0, 256));
+            p.pumpRecorder();
+            liveSeen << p.liveChordName() << " ";
+            for (int n : c) midi.addEvent (juce::MidiMessage::noteOff (1, n), 10);
+            midi.addEvent (juce::MidiMessage::noteOff (1, 26), 12);
+            play (perSecond / 2);
+        }
+        CHECK (liveSeen == "G D/F# Em C ", ("live chord names: " + liveSeen).toRawUTF8());
+        const double secs = p.recorder.recordedSeconds();
+        p.stopRecording();
+        Song s;
+        CHECK (Song::load (p.lastSong, s, true), "song saved and loaded");
+        CHECK (std::abs (s.length - secs) < 0.001 && std::abs (s.length - 4 * (perSecond + perSecond / 2) * 256 / 48000.0) < 0.001, "length is exact");
+        juce::String names;
+        for (auto& c : s.chords) names << c.name << " ";
+        CHECK (names == "G D/F# Em C ", ("timeline: " + names).toRawUTF8());
+        CHECK (s.key == "G major", "key found");
+        CHECK (s.sheet == "[G]  [D/F#]  [Em]  [C]", "automatic sheet");
+        CHECK (s.events.size() == 40, "all 40 note events in the MIDI file");
+        CHECK (std::abs (s.chords[1].time - 1.5 * perSecond * 256 / 48000.0) < 0.02, "chord times line up with the audio");
+        {
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (s.audioFile()));
+            CHECK (rd != nullptr && rd->numChannels == 2 && rd->sampleRate == 48000.0, "wav is stereo 48 kHz");
+            juce::AudioBuffer<float> a (2, 9600);
+            rd->read (&a, 0, 9600, 0, true, true);
+            CHECK (a.getMagnitude (0, 9600) > 0.001f && loudest > 0.0f, "wav contains the sound");
+            int first = 0; while (first < 9600 && std::abs (a.getSample (0, first)) < 1.0e-4f) ++first;
+            CHECK (first < 1200, "sound starts with the first note");
+        }
+
+        s.renameChord (3, "Cadd9");
+        CHECK (s.sheet.endsWith ("[Cadd9]"), "rename follows into an untouched sheet");
+        s.sheet = juce::String::fromUTF8 ("Verse 1:\n[G]Here I am to [D/F#]sing (a song)\n[Em]M\xc9\x9b" "da wo ase [Cadd9]Onyame\n\n[Chorus]\n[G]La [C]la");
+        s.sheetEdited = true;
+        s.renameChord (1, "D");
+        CHECK (s.sheet.contains ("[D]sing"), "rename follows into an edited sheet");
+        s.title = "Test (song)"; s.author = "JC";
+        const auto pages = layoutSheet (s.title, s.author, s.key, s.sheet, kLetter);
+        CHECK (pages.size() == 1, "one page");
+        const auto pdf = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("canopy_test_sheet.pdf");
+        CHECK (writeSheetPdf (pdf, pages, kLetter, s.title), "PDF written");
+        juce::String longSheet;
+        for (int i = 0; i < 80; ++i) longSheet << "[G]A line that is long enough that it has to wrap when it reaches the [D/F#]right hand edge of the page, see " << i << "\n";
+        const auto many = layoutSheet ("Long", "", "", longSheet, kA4);
+        bool inside = true;
+        for (auto& pg : many) for (auto& it : pg.items)
+            inside = inside && it.y < kA4.h - 20 && it.x + juce::GlyphArrangement::getStringWidth (juce::Font (juce::FontOptions (it.size, it.bold ? juce::Font::bold : juce::Font::plain)), it.text.trimEnd()) < kA4.w - 40;
+        CHECK (many.size() > 3 && inside, "long songs wrap and flow onto more pages inside the margins");
+
+        CHECK (p.recorder.play (s.audioFile(), 0.0), "replay starts");
+        pump (300);
+        float replayPeak = 0.0f;
+        for (int i = 0; i < 40; ++i) { p.processBlock (buf, midi); midi.clear(); replayPeak = juce::jmax (replayPeak, buf.getMagnitude (0, 0, 256)); pump (3); }
+        CHECK (replayPeak > 0.001f && p.recorder.position() > 0.1, "replay is audible and moves");
+        CHECK (s.notesAt (0.5)[67] && ! s.notesAt (1.4)[67], "keys to light come from the recording");
+        p.recorder.stopPlayback();
+
+        // Changing sample rate mid-take closes the take instead of corrupting it.
+        CHECK (p.startRecording(), "second take");
+        play (50);
+        p.prepareToPlay (44100.0, 256);
+        p.pumpRecorder();
+        CHECK (! p.recorder.isRecording() && p.lastSong.getChildFile ("song.json").existsAsFile(), "sample-rate change saves the take");
+        p.lastSong.deleteRecursively();
+        s.folder.deleteRecursively();
     }
     printf ("%s (%d failures)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures);
     return failures == 0 ? 0 : 1;

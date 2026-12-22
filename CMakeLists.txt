@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CanopyKeys VERSION 1.3.0 LANGUAGES C CXX)
+project(CanopyKeys VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,6 +67,11 @@ set(CANOPY_ENGINE_SOURCES
     Source/Engine/SampleStore.cpp
     Source/Engine/RenderPool.cpp
     Source/Engine/LayerRack.cpp)
+# Chord names, recording and printable chord sheets (needs JUCE, except Chords.cpp).
+set(CANOPY_MUSIC_SOURCES
+    Source/Music/Chords.cpp
+    Source/Music/Song.cpp
+    Source/Music/Recorder.cpp)
 # stb_vorbis (public domain Ogg Vorbis decoder, for .sf3): third-party C, built without warnings.
 if(MSVC)
     set_source_files_properties(Source/Engine/stb_vorbis.c PROPERTIES COMPILE_OPTIONS "/W0" COMPILE_DEFINITIONS "STB_VORBIS_NO_PUSHDATA_API")
@@ -77,6 +82,7 @@ find_package(Threads REQUIRED)
 
 target_sources(CanopyKeys PRIVATE
     ${CANOPY_ENGINE_SOURCES}
+    ${CANOPY_MUSIC_SOURCES}
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 
@@ -124,9 +130,13 @@ add_executable(canopy_sf3_test Source/Engine/Sf3Test.cpp ${CANOPY_ENGINE_SOURCES
 target_link_libraries(canopy_sf3_test PRIVATE Threads::Threads)
 set_target_properties(canopy_sf3_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+# Chord names, tracking, timelines and key detection (no JUCE).
+add_executable(canopy_chord_test Source/Music/ChordTest.cpp Source/Music/Chords.cpp)
+set_target_properties(canopy_chord_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # Headless processor test: exercises the plugin logic (loading, setlist, MIDI learn, state) without a host.
 juce_add_console_app(canopy_test PRODUCT_NAME "canopy_test")
-target_sources(canopy_test PRIVATE Source/TestHarness.cpp ${CANOPY_ENGINE_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_sources(canopy_test PRIVATE Source/TestHarness.cpp ${CANOPY_ENGINE_SOURCES} ${CANOPY_MUSIC_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(canopy_test PRIVATE ${CANOPY_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 "JucePlugin_Name=\"Canopy Keys\"" "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
 target_link_libraries(canopy_test PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 juce_generate_juce_header(canopy_test)
@@ -134,7 +144,7 @@ set_target_properties(canopy_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 # Developer tool: opens the editor with a SoundFont loaded, for screenshots without a host.
 juce_add_gui_app(canopy_ui_preview PRODUCT_NAME "canopy_ui_preview")
-target_sources(canopy_ui_preview PRIVATE Source/UiPreview.cpp ${CANOPY_ENGINE_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_sources(canopy_ui_preview PRIVATE Source/UiPreview.cpp ${CANOPY_ENGINE_SOURCES} ${CANOPY_MUSIC_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(canopy_ui_preview PRIVATE ${CANOPY_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 "JucePlugin_Name=\"Canopy Keys\"" "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
 target_link_libraries(canopy_ui_preview PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 juce_generate_juce_header(canopy_ui_preview)

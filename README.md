@@ -5,7 +5,7 @@
 <h1 align="center">Canopy Keys</h1>
 <p align="center"><b>Every SoundFont you own, in one rack, on stage. Zero fuss, low latency.</b></p>
 <p align="center">
-  Free &nbsp;·&nbsp; Mac + Windows &nbsp;·&nbsp; AU (MainStage / Logic) &nbsp;·&nbsp; VST3 (Ableton, Studio One, Reaper, FL Studio…) &nbsp;·&nbsp; Standalone app
+  Free &nbsp;·&nbsp; Mac + Windows + Android &nbsp;·&nbsp; AU (MainStage / Logic) &nbsp;·&nbsp; VST3 (Ableton, Studio One, Reaper, FL Studio…) &nbsp;·&nbsp; Standalone app
 </p>
 <p align="center">
   <a href="https://github.com/jctagbor/canopy-keys/releases/latest"><b>⬇ Download the latest release</b></a>
@@ -13,7 +13,9 @@
 
 ---
 
-You have a folder of `.sf2` files — that perfect Rhodes, a choir, a cathedral organ, a bass you found years ago. Canopy Keys loads **up to eight of them at once**, gives each its own key range, velocity range, level and transpose, and plays them from any MIDI keyboard with the latency of your audio interface — nothing added. It's the sibling of [Canopy Pads](https://github.com/jctagbor/canopy-pads): the two talk to each other, so one keyboard and one footswitch run both.
+You have a folder of `.sf2` / `.sf3` files — that perfect Rhodes, a choir, a cathedral organ, a bass you found years ago. Canopy Keys loads **up to eight of them at once**, gives each its own key range, velocity range, level and transpose, and plays them from any MIDI keyboard with the latency of your audio interface — nothing added. It's the sibling of [Canopy Pads](https://github.com/jctagbor/canopy-pads): the two talk to each other, so one keyboard and one footswitch run both.
+
+**New in 1.4:** the chord you're playing in big letters above the keyboard, a Record button that writes your chords down for you, a Songs tab for adding words, printable chord sheets, and full screen.
 
 ## Install (2 minutes)
 
@@ -38,7 +40,7 @@ Then restart your music software.
 3. Pick a preset from the drop-down on the layer (type in the search box on the **Layers** tab if the font has hundreds).
 4. Play.
 
-Standalone: click **Options** (top-left) to choose your audio interface, buffer size and MIDI keyboard. No keyboard handy? `A W S E D F T G Y H U J` = C through B, `Z`/`X` octave, **Esc** panic, **Space** notes off, **[ ]** step the setlist.
+Standalone: click **Options** (top-left) to choose your audio interface, buffer size and MIDI keyboard. No keyboard handy? `A W S E D F T G Y H U J` = C through B, `Z`/`X` octave, **Esc** panic, **Space** notes off, **[ ]** step the setlist, **F11** full screen (Esc leaves it).
 
 ## What's inside
 
@@ -52,13 +54,30 @@ Standalone: click **Options** (top-left) to choose your audio interface, buffer 
 | **Tuning** | Master tune ±100 cents for the whole rack (A=440 reference shown), fine tune per layer |
 | **Setlist** | Save the entire rack — every file, preset, range and level — as a named item. Step with arrows, a footswitch, or `[` `]`. Save/load as a file. |
 | **MIDI learn** | Any pedal or knob → Next / Previous / Panic / Notes off / Master volume / Toggle any layer |
+| **Chord display** | The name of the chord under your hands, in big letters: `F#7`, `C5`, `Dm7/G`, `Cadd9`, `G/B`… Rolled and broken chords (with the pedal) are gathered into one name. The **# / b** button switches between automatic, sharps and flats. |
+| **Record** | Audio and MIDI together, with every chord written down in order. Play it back and the keys and chord names light up again. |
+| **Songs & chord sheets** | Add your words, fix chords, then print or save a PDF (US Letter or A4) — see below |
+| **Full screen** | Fills the screen and scales everything up so you can read it from the bench. The window can also be maximised or dragged to any size, and remembers it. |
 | **Latency** | Voices are pre-allocated, loading happens on a background thread, and the audio thread never takes a lock or allocates memory. Your buffer size *is* your latency. |
 | **Disk streaming** | SoundFonts are not loaded into RAM. Only the first ~0.7 s of every sample is kept in memory; the rest streams from your SSD just ahead of playback, like Kontakt or Keyscape. A 1.8 GB piano uses about 120 MB. The *Sample cache* setting caps the total; the Play tab shows what's in use and whether anything ever dropped out. |
 | **Multi-core** | Voices are rendered across several CPU cores (*Render threads* in MIDI & Link → Engine) |
 | **Canopy Link** | Works with Canopy Pads — see below |
 | **Big fonts** | A 1 GB piano loads in well under a second; the same file on two layers (or two plugin instances) shares one cache |
 
-<p align="center"><img src="docs/media/layers-tab.png" width="700"></p>
+<p align="center"><img src="docs/media/layers-tab.png" alt="Layers tab" width="700"></p>
+
+### Record a song, add the words, print it
+
+<p align="center"><img src="docs/media/songs-tab.png" alt="Songs tab: recording, chord timeline and words with chords" width="700"></p>
+
+1. On the **Play** tab press **Record**, play, press **Stop**, then **Open song**.
+2. The **Songs** tab shows every chord on a timeline. Click a chord to jump there; click it again to rename it, remove it or add one after it. The key is worked out for you, and you can overtype it.
+3. Type your words, with each chord in `[brackets]` right before the syllable it lands on: `[G]Morning light is [D/F#]breaking through`. **+ Playing** drops in the chord under your hands, **+ Next chord** the next one from the recording. A line ending in a colon (`Chorus:`) becomes a heading.
+4. **See the page** shows exactly what will print. **Print…** opens it in your PDF viewer (Preview on a Mac), where you press Print; on Android it opens the share sheet. **Save PDF…** keeps a copy, and **Export audio + MIDI…** gives you the `.wav` and `.mid`.
+
+No recording? **+ Write a song** starts from a blank page. Songs are kept in `Music/Canopy Keys`, one folder each.
+
+<p align="center"><img src="docs/media/song-page.png" alt="The printed chord sheet" width="700"></p>
 
 ### Canopy Link: Keys + Pads together
 
@@ -94,6 +113,8 @@ n-Track Studio Suite+ is a full DAW with a multilayer sampler, 400+ sample instr
 - The engine (`Source/Engine`) has no JUCE dependency and a headless test: `g++ -O2 -std=c++17 Source/Engine/EngineTest.cpp Source/Engine/SoundFont.cpp Source/Engine/LayerRack.cpp -o engine_test && ./engine_test some.sf2`.
 - The streaming engine has its own: `cmake --build build --target canopy_stream_test`, then `canopy_stream_test small.sf2 bigpiano.sf2 [more.sf2 ...]` — it proves streamed output is sample-identical to an all-in-RAM render, plays a 20 s torture run and a 30 s four-layer "concert" under real-time pacing and fails on any cache miss or late block.
 - `.sf3` support has its own: `cmake --build build --target canopy_sf3_test`, then `canopy_sf3_test original.sf2 made-from-it.sf3` — checks the decoded sample layout is identical, audio matches, the cache is reused and damaged files fail cleanly.
+- Chord names, timelines and key detection (`Source/Music/Chords`, no JUCE) have their own: `cmake --build build --target canopy_chord_test && ./build/canopy_chord_test`.
+- Recording is lock-free on the audio thread's side: MIDI goes through a FIFO and audio through a background writer (24-bit WAV), both stamped from the same sample counter. The PDF writer (`Source/Music/Song`) draws letters as outlines, so any language prints as previewed.
 - The plugin logic has one too: `cmake --build build --target canopy_test`, then run it with an `.sf2`.
 - Installers: `packaging/make-mac-installer.sh 1.0.0` (DMG with a .pkg) and `packaging/windows-installer.iss` (Inno Setup).
 - Android: JUCE's CMake API has no Android target, so `android/make_jucer.py` writes a Projucer project from the same sources, Projucer `--resave` generates the Gradle project, and `.github/workflows/android.yml` builds the APK (arm64-v8a, minSdk 26, Oboe, 16 KB-page aligned). Signing uses the `ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_PASS` / `ANDROID_KEY_ALIAS` repository secrets; without them each build gets a throwaway key (updates then need an uninstall first).

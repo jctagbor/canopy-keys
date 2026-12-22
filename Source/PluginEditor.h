@@ -11,6 +11,7 @@ namespace canopy
 class PlayTab;
 class LayersTab;
 class SetlistTab;
+class SongsTab;
 class MidiTab;
 class ScrollHost;
 
@@ -27,11 +28,18 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool isKeyDown) override;
+    void parentHierarchyChanged() override;
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
     // Shared helpers for the tabs.
     void chooseSoundFont (int layerIndex);        // async file chooser -> loads into layer
+    void showSongs();                             // Songs tab, on the newest recording
+    void showTab (int index);
+    void showSongPage();                          // Songs tab, printed-page view
+    bool canGoFullScreen() const;
+    bool isFullScreen() const;
+    void toggleFullScreen();
     void showLayer (int layerIndex);              // switches to the Layers tab
     void showDeviceSettings();                    // standalone audio/MIDI settings (phones have no Options button)
     void showBluetoothMidi();                     // Android/iOS Bluetooth MIDI pairing
@@ -50,12 +58,15 @@ private:
     juce::Rectangle<int> contentArea { 0, 0, 1000, 700 };
     int autosaveTicks = 0, lastSavedHash = 0;
 
+    juce::Component root;                         // everything, scaled up on big windows
+    juce::TextButton fullScreen;
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
     std::unique_ptr<PlayTab> play;
     std::unique_ptr<LayersTab> layers;
     std::unique_ptr<SetlistTab> setlist;
+    std::unique_ptr<SongsTab> songs;
     std::unique_ptr<MidiTab> midi;
-    std::unique_ptr<ScrollHost> layersHost, setlistHost, midiHost;
+    std::unique_ptr<ScrollHost> layersHost, setlistHost, songsHost, midiHost;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Label footer;
 

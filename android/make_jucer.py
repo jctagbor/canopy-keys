@@ -28,8 +28,10 @@ def fid(name):
 
 engine = ["SoundFont.cpp", "Sf3Decompress.cpp", "stb_vorbis.c", "SampleStore.cpp", "RenderPool.cpp", "LayerRack.cpp"]
 engine_h = sorted(f for f in os.listdir(os.path.join(root, "Source", "Engine")) if f.endswith(".h"))
+music = ["Chords.cpp", "Song.cpp", "Recorder.cpp"]
+music_h = ["Chords.h", "Song.h", "Recorder.h"]
 app = ["PluginProcessor.cpp", "PluginEditor.cpp"]
-app_h = ["PluginProcessor.h", "PluginEditor.h", "LookAndFeel.h"]
+app_h = ["PluginProcessor.h", "PluginEditor.h", "LookAndFeel.h", "SongsTab.h"]
 
 def file_el(path, compile_=True, resource=False):
     name = os.path.basename(path)
@@ -42,6 +44,12 @@ for f in engine:
     files.append(file_el(os.path.join(root, "Source", "Engine", f)))
 for f in engine_h:
     files.append(file_el(os.path.join(root, "Source", "Engine", f), compile_=False))
+files.append('      </GROUP>')
+files.append('      <GROUP id="%s" name="Music">' % fid("grp-music"))
+for f in music:
+    files.append(file_el(os.path.join(root, "Source", "Music", f)))
+for f in music_h:
+    files.append(file_el(os.path.join(root, "Source", "Music", f), compile_=False))
 files.append('      </GROUP>')
 for f in app:
     files.append(file_el(os.path.join(root, "Source", f)).replace("        ", "      ", 1))
@@ -93,7 +101,7 @@ xml = f'''<?xml version="1.0" encoding="UTF-8"?>
                    androidScreenOrientation="unspecified"
                    androidBluetoothNeeded="1" androidBluetoothScanNeeded="1" androidBluetoothConnectNeeded="1"
                    androidMicNeeded="0" androidInternetNeeded="0" androidExternalReadNeeded="0" androidExternalWriteNeeded="0"
-                   androidCameraNeeded="0" extraLinkerFlags="{linker}"{signing}>
+                   androidCameraNeeded="0" androidEnableContentSharing="1" extraLinkerFlags="{linker}"{signing}>
       <CONFIGURATIONS>
         <CONFIGURATION name="Debug" isDebug="1" androidArchitectures="arm64-v8a"/>
         <CONFIGURATION name="Release" isDebug="0" optimisation="3" androidArchitectures="arm64-v8a"/>

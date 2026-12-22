@@ -109,6 +109,7 @@ KeysProcessor::KeysProcessor()
 KeysProcessor::~KeysProcessor()
 {
     stopTimer();
+    if (recorder.isRecording()) stopRecording();   // quitting mid-take keeps the take
     loader.removeAllJobs (true, 5000);
     for (auto& r : results) delete r.font;
     for (auto& r : waiting) delete r.font;
@@ -135,6 +136,7 @@ void KeysProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     wet.setSize (2, juce::jmax (1, samplesPerBlock));
     keyboardState.reset();
     sustainDownAudio = false;
+    recorder.prepare (sr, samplesPerBlock);
 }
 
 bool KeysProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -211,6 +213,7 @@ void KeysProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
             e.status = raw[0];
             e.data1 = m.getRawDataSize() > 1 ? raw[1] : 0;
             e.data2 = m.getRawDataSize() > 2 ? raw[2] : 0;
+            recorder.pushMidi (m, frame);
             if (m.isChannelPressure() || m.isAftertouch()) continue;  // not used by the rack
             if (events.size() < events.capacity()) events.push_back (e);
         }
@@ -259,8 +262,15 @@ void KeysProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     else
     {
         // Mono output: fold the right channel in.
+        recorder.addPlayback (left, right, n);
+        recorder.capture (left, right, n);
         juce::FloatVectorOperations::add (left, right, n);
         juce::FloatVectorOperations::multiply (left, 0.5f, n);
+    }
+    if (buffer.getNumChannels() > 1)
+    {
+        recorder.addPlayback (left, right, n);
+        recorder.capture (left, right, n);
     }
 
     float peak = 0.0f;
@@ -414,6 +424,7 @@ void KeysProcessor::applyEngineSettings()
 void KeysProcessor::timerCallback()
 {
     applyEngineSettings();
+    pumpRecorder();
     // Delete fonts the audio thread has retired, then retry anything that was waiting for that.
     bool changed = false;
     for (int i = 0; i < kLayers; ++i)
@@ -454,8 +465,65 @@ size_t KeysProcessor::streamingResidentBytes() { return SampleStore::globalResid
 size_t KeysProcessor::streamingBudgetBytes()   { return SampleStore::globalBudgetBytes(); }
 unsigned KeysProcessor::streamingMisses()      { return SampleStore::globalMisses(); }
 
-void KeysProcessor::uiPanic() { rack.panic(); }
-void KeysProcessor::uiAllNotesOff() { rack.allNotesOff(); }
+void KeysProcessor::uiPanic() { rack.panic(); recorder.resetLive(); }
+void KeysProcessor::uiAllNotesOff() { rack.allNotesOff(); recorder.resetLive(); }
+
+// ---------------------------------------------------------------- chords & recording
+void KeysProcessor::pumpRecorder()
+{
+    // The Pads zone is a drone switch, not part of the harmony.
+    const bool pads = paramValue (ID::padsilent) > 0.5f;
+    const int a = (int) paramValue (ID::padlow), b = (int) paramValue (ID::padhigh);
+    recorder.ignoreLow = pads ? juce::jmin (a, b) : -1;
+    recorder.ignoreHigh = pads ? juce::jmax (a, b) : -1;
+    recorder.pump();
+    if (recorder.isRecording() && recorder.interrupted()) stopRecording();
+}
+
+juce::String KeysProcessor::liveChordName() const { return chordName (recorder.live.current(), spelling()); }
+
+Spelling KeysProcessor::spelling() const
+{
+    return (Spelling) juce::jlimit (0, 2, (int) apvts.state.getChildWithName ("ui").getProperty ("spelling", 0));
+}
+
+void KeysProcessor::setSpelling (Spelling s)
+{
+    uiState().setProperty ("spelling", (int) s, nullptr);
+    stateChanged.sendChangeMessage();
+}
+
+bool KeysProcessor::startRecording()
+{
+    juce::String error;
+    const bool ok = recorder.start (error);
+    if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Record", error);
+    stateChanged.sendChangeMessage();
+    return ok;
+}
+
+void KeysProcessor::stopRecording()
+{
+    const bool gaps = recorder.diskFellBehind();
+    Song s;
+    if (! recorder.stop (s)) return;
+    if (s.length <= 0.0)
+    {
+        s.folder.deleteRecursively();
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Record",
+                                                "Nothing was recorded, because no sound device is running. Choose one in the audio settings and try again.");
+        stateChanged.sendChangeMessage();
+        return;
+    }
+    s.analyse (spelling(), recorder.ignoreLow, recorder.ignoreHigh);
+    const bool saved = s.save();
+    lastSong = s.folder;
+    if (gaps || ! saved)
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Record",
+                                                saved ? "The disk couldn't keep up for a moment, so this recording has a small gap."
+                                                      : "The recording could not be saved completely. Is the disk full?");
+    stateChanged.sendChangeMessage();
+}
 
 juce::String KeysProcessor::midiNoteName (int note)
 {
