@@ -368,15 +368,15 @@ public:
         {
             g.setColour (col::muted);
             g.setFont (font (12.5f));
-            g.drawFittedText (isMobileDevice() ? "Play a chord and its name shows here."
-                                               : "Play a chord and its name shows here.  Drop .sf2 / .sf3 files anywhere on this window.\nGold keys = Canopy Pads zone (silent here, handed to Pads).",
+            g.drawFittedText (isMobileDevice() ? "Play and the note or chord shows here."
+                                               : "Play and the note or chord shows here.  Drop .sf2 / .sf3 files anywhere on this window.\nGold keys = Canopy Pads zone (silent here, handed to Pads).",
                               area, juce::Justification::centred, 3, 0.8f);
             return;
         }
-        const float big = juce::jmin ((float) area.getHeight() * 0.86f, 64.0f);
+        const float big = juce::jmin ((float) area.getHeight() * 0.86f, 64.0f) * (notesOnly ? 0.8f : 1.0f);
         const float w = juce::GlyphArrangement::getStringWidth (font (big, true), chord);
         const float size = w > (float) area.getWidth() ? big * (float) area.getWidth() / w : big;
-        g.setColour (lit ? col::text : col::muted.withAlpha (0.7f));
+        g.setColour (lit ? (notesOnly ? col::accent : col::text) : col::muted.withAlpha (0.7f));
         g.setFont (font (size, true));
         g.drawText (chord, area, juce::Justification::centred, false);
     }
@@ -411,7 +411,9 @@ private:
     {
         p.pumpRecorder();
         const bool rec = p.recorder.isRecording(), replay = p.recorder.isPlaying();
-        const auto name = replay && p.replayChord.isNotEmpty() ? p.replayChord : p.liveChordName();
+        const bool showReplay = replay && p.replayChord.isNotEmpty();
+        const auto loose = showReplay ? juce::String() : p.liveNotesName();
+        const auto name = showReplay ? p.replayChord : loose.isNotEmpty() ? loose : p.liveChordName();
         const bool nowLit = name.isNotEmpty() && (replay ? p.replayNotes.any() : p.recorder.live.sounding());
         const juce::String recText = rec ? "Stop  " + clockText (p.recorder.recordedSeconds()) : juce::String ("Record");
         if (record.getButtonText() != recText)
@@ -424,14 +426,14 @@ private:
         const int s = (int) p.spelling();
         const juce::String st = s == 1 ? "C#" : s == 2 ? "Db" : "# / b";
         if (spell.getButtonText() != st) spell.setButtonText (st);
-        if (name != chord || nowLit != lit || rec != wasRec) { chord = name; lit = nowLit; wasRec = rec; repaint(); }
+        if (name != chord || nowLit != lit || rec != wasRec || notesOnly != loose.isNotEmpty()) { notesOnly = loose.isNotEmpty(); chord = name; lit = nowLit; wasRec = rec; repaint(); }
     }
 
     KeysEditor& ed;
     KeysProcessor& p;
     juce::TextButton record, open, spell;
     juce::String chord;
-    bool lit = false, wasRec = false;
+    bool lit = false, wasRec = false, notesOnly = false;
     juce::Rectangle<int> textArea;
 };
 

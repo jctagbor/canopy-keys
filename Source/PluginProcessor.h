@@ -149,6 +149,7 @@ public:
     Recorder recorder;
     void pumpRecorder();                               // timer + editor: feeds the live chord display
     juce::String liveChordName() const;                // "" until something has been played
+    juce::String liveNotesName() const;                // "C4" or "C4  E4" when the keys struck aren't a chord, else ""
     Spelling spelling() const;                         // sharps / flats choice, saved with the session
     void setSpelling (Spelling s);
     bool startRecording();                             // false (with an alert) if the file can't be created

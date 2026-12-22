@@ -108,6 +108,15 @@ int main()
     eq (line (lg, 6), "G Em C", "200 ms of overlap between chords");
     std::vector<PlayedEvent> st; strike (st, 0, 0.03, { 48, 60, 64, 67 }, 0.001); strike (st, 1, 1.03, { 53, 60, 65, 69 }, 0.001);
     eq (line (st, 2), "C F", "very short stabs");
+    {
+        ChordTracker tr; tr.noteOn (0, 60); tr.advance (0.1);
+        eq (tr.looseNotes().count() == 1 && ! tr.current().valid() ? "yes" : "no", "yes", "single note is shown");
+        tr.noteOn (0.2, 64); tr.advance (0.3); eq (tr.looseNotes().count() == 2 ? "yes" : "no", "yes", "two notes are shown");
+        tr.noteOn (0.4, 67); tr.advance (0.5); eq (tr.looseNotes().none() ? chordName (tr.current(), Spelling::Auto) : "", "C", "then the chord takes over");
+        for (int n : { 60, 64, 67 }) tr.noteOff (0.6 + n * 0.001, n);
+        tr.advance (1.0); eq (tr.looseNotes().none() ? "yes" : "no", "yes", "letting go doesn't flash notes");
+        tr.noteOn (1.2, 74); tr.advance (1.3); eq (tr.looseNotes()[74] ? "yes" : "no", "yes", "a melody note after a chord");
+    }
     printf ("%s (%d failures)\n", failures ? "FAILED" : "ALL PASSED", failures);
     return failures ? 1 : 0;
 }

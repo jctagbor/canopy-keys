@@ -47,11 +47,14 @@ public:
     const Chord& current() const { return cur; }
     bool sounding() const { return held.any() || (pedalDown && ringing.any()); }
     const NoteSet& heldNotes() const { return held; }
+    // The last keys struck when they don't make a chord (one note, two notes, a cluster); empty otherwise.
+    const NoteSet& looseNotes() const { return loose; }
     std::vector<Change> changes;                // appended to when keepHistory is on
     bool keepHistory = false;
 
 private:
     void evaluate();
+    NoteSet loose;
     NoteSet held, ringing, fresh;               // fresh = struck in the gesture being settled
     bool pedalDown = false, pending = false, pendingIsRelease = false;
     bool chordFromHands = false, chordThisPedal = false;

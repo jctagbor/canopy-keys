@@ -54,7 +54,7 @@ Standalone: click **Options** (top-left) to choose your audio interface, buffer 
 | **Tuning** | Master tune ±100 cents for the whole rack (A=440 reference shown), fine tune per layer |
 | **Setlist** | Save the entire rack — every file, preset, range and level — as a named item. Step with arrows, a footswitch, or `[` `]`. Save/load as a file. |
 | **MIDI learn** | Any pedal or knob → Next / Previous / Panic / Notes off / Master volume / Toggle any layer |
-| **Chord display** | The name of the chord under your hands, in big letters: `F#7`, `C5`, `Dm7/G`, `Cadd9`, `G/B`… Rolled and broken chords (with the pedal) are gathered into one name. The **# / b** button switches between automatic, sharps and flats. |
+| **Chord display** | Single notes show as note names (`C4`). Add more and you get the name of the chord under your hands, in big letters: `F#7`, `C5`, `Dm7/G`, `Cadd9`, `G/B`… Rolled and broken chords (with the pedal) are gathered into one name. The **# / b** button switches between automatic, sharps and flats. |
 | **Record** | Audio and MIDI together, with every chord written down in order. Play it back and the keys and chord names light up again. |
 | **Songs & chord sheets** | Add your words, fix chords, then print or save a PDF (US Letter or A4) — see below |
 | **Full screen** | Fills the screen and scales everything up so you can read it from the bench. The window can also be maximised or dragged to any size, and remembers it. |

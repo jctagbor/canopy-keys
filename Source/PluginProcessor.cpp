@@ -482,6 +482,15 @@ void KeysProcessor::pumpRecorder()
 
 juce::String KeysProcessor::liveChordName() const { return chordName (recorder.live.current(), spelling()); }
 
+juce::String KeysProcessor::liveNotesName() const
+{
+    juce::StringArray names;
+    const auto& n = recorder.live.looseNotes();
+    for (int i = 0; i < 128; ++i)
+        if (n[(size_t) i]) names.add (juce::String (pitchName (i, spelling())) + juce::String (i / 12 - 1));
+    return names.joinIntoString ("  ");
+}
+
 Spelling KeysProcessor::spelling() const
 {
     return (Spelling) juce::jlimit (0, 2, (int) apvts.state.getChildWithName ("ui").getProperty ("spelling", 0));

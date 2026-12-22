@@ -210,7 +210,7 @@ bool looksLikeChordName (const std::string& s)
 // ---------------------------------------------------------------- tracker
 void ChordTracker::reset()
 {
-    held.reset(); ringing.reset(); fresh.reset();
+    held.reset(); ringing.reset(); fresh.reset(); loose.reset();
     pedalDown = pending = pendingIsRelease = chordFromHands = chordThisPedal = false;
     gestureStart = -1.0;
     cur = {};
@@ -274,6 +274,8 @@ void ChordTracker::evaluate()
         if (c.cost >= 200) c = {};
         if (c.valid()) chordThisPedal = true;
     }
+    if (c.valid()) loose.reset();
+    else if (! pendingIsRelease) loose = held;
     if (! c.valid() || c == cur) return;
     cur = c;
     if (keepHistory) changes.push_back ({ start, c, pendingIsRelease });
