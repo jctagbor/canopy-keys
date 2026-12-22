@@ -57,7 +57,7 @@ private:
     std::atomic<juce::uint32> frameCount { 0 };
     juce::File videoFile;
     double rate = 48000.0;
-    juce::String result;
+    juce::String result, audioTrouble;
 
     // audio on its way into the file
     std::vector<float> keys, voice, mixed;

@@ -191,6 +191,7 @@ bool StudioEngine::startVideo (const juce::File& file, double keysRate)
     rate = keysRate;
     keys.clear(); voice.clear();
     framesOut = voiceBase = 0;
+    audioTrouble = {};
     resultReady = false;
     state = 1;
     startThread (juce::Thread::Priority::low);   // the instrument always comes first
@@ -210,7 +211,7 @@ juce::String StudioEngine::takeResult (juce::File& file)
 void StudioEngine::finished (const juce::String& error)
 {
     { const juce::ScopedLock sl (sceneLock); result = error; }
-    if (error.isNotEmpty()) videoFile.deleteFile();
+    if (error.isNotEmpty() && ! error.startsWith ("The video was saved")) videoFile.deleteFile();
     recorder.setTap (false);
     mic.setTap (false);
     state = 0;
@@ -246,7 +247,7 @@ void StudioEngine::pullAudio (VideoWriter& w, bool last)
             mixed[(size_t) i * 2 + 1] += v;
         }
     for (auto& v : mixed) v = juce::jlimit (-1.0f, 1.0f, v);
-    w.addAudio (mixed.data(), n, framesOut);
+    if (! w.addAudio (mixed.data(), n, framesOut)) audioTrouble = w.problem;
     framesOut += n;
     keys.erase (keys.begin(), keys.begin() + n * 2);
     const auto used = (juce::int64) (((double) framesOut / rate - offset) * micRate) - 4 - voiceBase;
@@ -295,9 +296,11 @@ void StudioEngine::run()
             if (stopping || broken)
             {
                 juce::String error;
+                if (broken) error = "The video stopped because it couldn't be written (" + writer->problem + "). The song itself was still recorded.";
                 const bool ok = lastStamp >= 0.0 && ! broken && writer->finish (error);
                 writer = nullptr;
-                finished (ok ? juce::String() : error.isNotEmpty() ? error : juce::String ("The video stopped because it couldn't be written. The song itself was still recorded."));
+                if (ok && audioTrouble.isNotEmpty()) error = "The video was saved, but part of its sound is missing (" + audioTrouble + ").";
+                finished (ok && error.isEmpty() ? juce::String() : error.isNotEmpty() ? error : juce::String ("The video stopped because it couldn't be written. The song itself was still recorded."));
             }
         }
 

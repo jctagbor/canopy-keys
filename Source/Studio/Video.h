@@ -31,5 +31,6 @@ public:
     virtual bool addFrame (const juce::uint8* bgra, double seconds) = 0;
     virtual bool addAudio (const float* interleavedStereo, int numFrames, juce::int64 firstFrame) = 0;
     virtual bool finish (juce::String& error) = 0;
+    juce::String problem;      // why addFrame / addAudio said no
 };
 } // namespace canopy

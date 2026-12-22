@@ -32,7 +32,9 @@ jobs:
           "$(find build -type f -size +20k | grep -E "canopy_test(.exe)?$" | head -1)" piano.sf2
       - name: A tutorial video, written and read back
         run: |
-          "$(find build -type f -size +20k | grep -E "canopy_video_test(.exe)?$" | head -1)" out.mp4 still.png
+          V="$(find build -type f -size +20k | grep -E "canopy_video_test(.exe)?$" | head -1)"
+          BAD=0; for i in 1 2 3 4 5 6 7 8 9 10; do "$V" out.mp4 still.png || BAD=$((BAD+1)); done
+          echo "failed $BAD of 10"; [ $BAD -eq 0 ]
           python3 -m pip install -q --break-system-packages imageio-ffmpeg || python -m pip install -q imageio-ffmpeg
           FF="$(python3 -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())' || python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')"
           "$FF" -i out.mp4 -af volumedetect -f null - 2>&1 | grep -E "Duration|Stream|frame=|max_volume" | tee probe.txt

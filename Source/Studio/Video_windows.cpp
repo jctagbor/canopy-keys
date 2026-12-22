@@ -206,9 +206,13 @@ public:
         width = w; height = h; fps = framesPerSecond; inRate = rate;
         outRate = rate == 44100 ? 44100 : 48000;   // what Windows' AAC encoder accepts
         file.deleteFile();
-        HRESULT hr = S_OK;
-        for (const bool hardware : { true, false })   // some graphics drivers refuse; Windows' own encoder always works
+        // Graphics-card encoders can open happily and then refuse pictures. Try one on a scrap file first,
+        // once per run; Windows' own encoder is the fallback.
+        static const bool hardwareWorks = probe (file.getSiblingFile ("canopy-video-check.mp4"));
+        HRESULT hr = E_FAIL;
+        for (const bool hardware : { true, false })
         {
+            if (hardware && ! hardwareWorks) continue;
             sink.Reset();
             hr = open (file, hardware);
             if (SUCCEEDED (hr)) return true;
@@ -273,12 +277,27 @@ public:
     }
 
 private:
+    bool probe (const juce::File& scrap)
+    {
+        const std::vector<juce::uint8> grey ((size_t) width * (size_t) height * 4, 128);
+        const std::vector<float> silence (3200, 0.0f);
+        juce::String ignored;
+        bool ok = SUCCEEDED (open (scrap, true));
+        for (int i = 0; ok && i < 5; ++i) ok = addFrame (grey.data(), i / 30.0) && addAudio (silence.data(), 1600, 0);
+        ok = ok && finish (ignored);
+        sink.Reset();
+        scrap.deleteFile();
+        last = -1; written = 0; phase = 0.0; held[0] = held[1] = 0.0f; problem = {};
+        return ok;
+    }
     bool write (DWORD stream, IMFMediaBuffer* b, LONGLONG at, LONGLONG length)
     {
         ComPtr<IMFSample> s;
         if (FAILED (MFCreateSample (&s))) return false;
         s->AddBuffer (b); s->SetSampleTime (at); s->SetSampleDuration (length);
-        return SUCCEEDED (sink->WriteSample (stream, s.Get()));
+        const auto hr = sink->WriteSample (stream, s.Get());
+        if (FAILED (hr) && problem.isEmpty()) problem = describe (stream == videoStream ? "picture refused" : "sound refused", hr) + " at " + juce::String ((double) at / 1.0e7, 2) + " s";
+        return SUCCEEDED (hr);
     }
     HRESULT open (const juce::File& file, bool hardware)
     {
