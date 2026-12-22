@@ -6,13 +6,38 @@
 namespace canopy
 {
 // ---------------------------------------------------------------- files
+// Really try it: Windows' "Controlled folder access", a disconnected OneDrive or a redirected Music
+// folder can all refuse writes that look allowed.
+static bool canWriteIn (const juce::File& dir)
+{
+    if (! dir.createDirectory()) return false;
+    const auto probe = dir.getChildFile (".canopy-write-test");
+    const bool ok = probe.replaceWithText ("ok") && probe.loadFileAsString() == "ok";
+    probe.deleteFile();
+    return ok;
+}
+
+juce::Array<juce::File> Song::libraryFolders()
+{
+    const auto appData = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_ANDROID || JUCE_IOS
+    return { appData.getChildFile ("Songs") };
+   #elif JUCE_MAC
+    return { juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Canopy Keys"),
+             appData.getChildFile ("Application Support/Canopy Keys/Songs") };
+   #else
+    return { juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Canopy Keys"),
+             appData.getChildFile ("Tagbor Audio/Canopy Keys/Songs") };
+   #endif
+}
+
 juce::File Song::libraryFolder()
 {
-   #if JUCE_ANDROID || JUCE_IOS
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Songs");
-   #else
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Canopy Keys");
-   #endif
+    static juce::File chosen;   // settled once per run, checked again if it stops working
+    if (chosen != juce::File() && canWriteIn (chosen)) return chosen;
+    for (const auto& f : libraryFolders())
+        if (canWriteIn (f)) return chosen = f;
+    return libraryFolders()[0];
 }
 
 juce::File Song::createFolder (const juce::Time& when)
@@ -25,8 +50,9 @@ juce::File Song::createFolder (const juce::Time& when)
 juce::Array<juce::File> Song::library()
 {
     juce::Array<juce::File> out;
-    for (const auto& d : libraryFolder().findChildFiles (juce::File::findDirectories, false))
-        if (d.getChildFile ("song.json").existsAsFile()) out.add (d);
+    for (const auto& lib : libraryFolders())
+        for (const auto& d : lib.findChildFiles (juce::File::findDirectories, false))
+            if (d.getChildFile ("song.json").existsAsFile()) out.add (d);
     struct Newest { static int compareElements (const juce::File& a, const juce::File& b) { return b.getFileName().compare (a.getFileName()); } } cmp;
     out.sort (cmp);
     return out;

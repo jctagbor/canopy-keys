@@ -75,7 +75,7 @@ Standalone: click **Options** (top-left) to choose your audio interface, buffer 
 3. Type your words, with each chord in `[brackets]` right before the syllable it lands on: `[G]Morning light is [D/F#]breaking through`. **+ Playing** drops in the chord under your hands, **+ Next chord** the next one from the recording. A line ending in a colon (`Chorus:`) becomes a heading.
 4. **See the page** shows exactly what will print. **Print…** opens it in your PDF viewer (Preview on a Mac), where you press Print; on Android it opens the share sheet. **Save PDF…** keeps a copy, and **Export audio + MIDI…** gives you the `.wav` and `.mid`.
 
-No recording? **+ Write a song** starts from a blank page. Songs are kept in `Music/Canopy Keys`, one folder each.
+No recording? **+ Write a song** starts from a blank page. Songs are kept in `Music/Canopy Keys`, one folder each. If your computer blocks that folder, they go in the app's own data folder instead (`%APPDATA%\Tagbor Audio\Canopy Keys\Songs` on Windows).
 
 <p align="center"><img src="docs/media/song-page.png" alt="The printed chord sheet" width="700"></p>
 

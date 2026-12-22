@@ -10,6 +10,7 @@
 > Android: open the .apk on the phone (from Files / Downloads) and allow "Install unknown apps" for that app when asked. If an older Canopy Keys build won't update with "App not installed", uninstall it first.
 
 **1.4.1:** the display above the keyboard now answers every key: single notes and pairs show as note names (C4, C4 E4) in green, and turn into the chord name once you add enough notes.
+**1.4.1:** fixes "Couldn't save in C:\Users..." on PCs where Windows blocks new apps from the Music folder. Recordings and songs are then kept in the app's own data folder automatically.
 
 **1.4.0: see your chords, record, write, print**
 - **Chord display.** The chord you're playing, in big letters above the keyboard: F#7, C5, Dm7/G, Cadd9 and so on, with inversions as slash chords. Broken chords under the sustain pedal are gathered into one name. Choose automatic, sharps or flats.

@@ -38,7 +38,8 @@ struct Song
     int  chordIndexAt (double time) const;   // -1 before the first
     NoteSet notesAt (double time) const;     // keys down at a moment of the recording
 
-    static juce::File libraryFolder();
+    static juce::File libraryFolder();        // where new songs go: Music, or app data if Music can't be written
+    static juce::Array<juce::File> libraryFolders();   // everywhere songs may be
     static juce::File createFolder (const juce::Time& when);
     static juce::Array<juce::File> library(); // newest first
 };

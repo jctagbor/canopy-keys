@@ -233,6 +233,18 @@ int main (int argc, char** argv)
         CHECK (! p.recorder.isRecording() && p.lastSong.getChildFile ("song.json").existsAsFile(), "sample-rate change saves the take");
         p.lastSong.deleteRecursively();
         s.folder.deleteRecursively();
+
+        // Music folder refuses writes (Windows "Controlled folder access" etc.): songs go to app data instead.
+        const auto music = Song::libraryFolders()[0];
+        CHECK (Song::libraryFolder() == music, "songs normally live in Music");
+        music.deleteRecursively();
+        music.replaceWithText ("in the way");
+        CHECK (p.startRecording(), "recording still starts when Music is blocked");
+        play (50);
+        p.stopRecording();
+        CHECK (p.lastSong.isAChildOf (Song::libraryFolders()[1]) && Song::library().contains (p.lastSong), "song saved in app data and listed");
+        p.lastSong.deleteRecursively();
+        music.deleteFile();
     }
     printf ("%s (%d failures)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures);
     return failures == 0 ? 0 : 1;
