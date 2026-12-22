@@ -24,6 +24,19 @@ set(CANOPY_ASIO OFF)
 if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ASIOSDK/common/iasiodrv.h")
     set(CANOPY_ASIO ON)
     message(STATUS "ASIO SDK found - ASIO support enabled")
+    # Newer SDKs declare ASIOInt32 as a 32-bit int; JUCE 8.0.4 passes long, which is also 32 bits on
+    # Windows but a different C++ type. Same size, so make the SDK's name mean long.
+    file(GLOB CANOPY_ASIO_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/ASIOSDK/common/*.h")
+    foreach(h ${CANOPY_ASIO_HEADERS})
+        file(READ "${h}" CANOPY_ASIO_TEXT)
+        string(REGEX REPLACE "typedef[ \t]+[A-Za-z_0-9: \t]+[ \t]ASIOInt32[ \t]*;" "typedef long ASIOInt32;" CANOPY_ASIO_FIXED "${CANOPY_ASIO_TEXT}")
+        string(REGEX REPLACE "using[ \t]+ASIOInt32[ \t]*=[^;]*;" "using ASIOInt32 = long;" CANOPY_ASIO_FIXED "${CANOPY_ASIO_FIXED}")
+        string(REGEX REPLACE "#define[ \t]+ASIOInt32[ \t]+[A-Za-z_0-9]+" "#define ASIOInt32 long" CANOPY_ASIO_FIXED "${CANOPY_ASIO_FIXED}")
+        if(NOT CANOPY_ASIO_FIXED STREQUAL CANOPY_ASIO_TEXT)
+            file(WRITE "${h}" "${CANOPY_ASIO_FIXED}")
+            message(STATUS "ASIO SDK: ASIOInt32 set to long in ${h}")
+        endif()
+    endforeach()
 endif()
 
 # On macOS the AU/VST3 are copied straight into ~/Library/Audio/Plug-Ins. On Windows copying into
