@@ -216,7 +216,11 @@ bool Transcriber::transcribe (const juce::File& audio, const juce::File& model, 
 
     whisper_log_set ([] (ggml_log_level, const char*, void*) {}, nullptr);
     auto cp = whisper_context_default_params();
+   #if JUCE_MAC && JUCE_ARM
+    cp.use_gpu = true;    // falls back to the processor by itself
+   #else
     cp.use_gpu = false;
+   #endif
     cp.flash_attn = false;
     cp.dtw_token_timestamps = true;
     cp.dtw_aheads_preset = (whisper_alignment_heads_preset) aheads;
@@ -262,6 +266,14 @@ bool Transcriber::transcribe (const juce::File& audio, const juce::File& model, 
             else { words.back().text += text; words.back().end = juce::jmax (words.back().end, end); }
         }
     out = tidyWords (std::move (words));
+    std::vector<float> loud;
+    for (size_t i = 0; i + 320 <= pcm.size(); i += 320)   // 20 ms steps
+    {
+        double sum = 0.0;
+        for (size_t k = i; k < i + 320; ++k) sum += (double) pcm[k] * pcm[k];
+        loud.push_back ((float) std::sqrt (sum / 320.0));
+    }
+    fitToVoice (out, loud, 0.02);
     if (out.empty()) { error = "No words were heard in this recording."; return false; }
     if (progress != nullptr) *progress = 1.0f;
     return true;

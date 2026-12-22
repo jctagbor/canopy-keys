@@ -55,6 +55,38 @@ std::vector<SungWord> tidyWords (std::vector<SungWord> words)
     return out;
 }
 
+void fitToVoice (std::vector<SungWord>& words, const std::vector<float>& loud, double hop)
+{
+    if (loud.size() < 10 || words.empty() || hop <= 0.0) return;
+    auto sorted = loud;
+    std::sort (sorted.begin(), sorted.end());
+    const float voice = sorted[sorted.size() * 95 / 100], quiet = voice * 0.1f;   // 20 dB below strong singing
+    if (voice <= 0.0f) return;
+    auto at = [&] (double t) { return loud[(size_t) std::clamp (t / hop, 0.0, (double) (loud.size() - 1))]; };
+    for (size_t i = 0; i < words.size(); ++i)
+    {
+        auto& w = words[i];
+        const double floorT = i == 0 ? 0.0 : words[i - 1].start + 0.05;
+        // Walk back to where this sound began; mid-phrase there's no gap to find, so just undo the usual lag.
+        double t = w.start;
+        while (t > w.start - 0.45 && t > floorT && at (t) >= quiet) t -= hop;
+        w.start = at (t) < quiet && t < w.start ? std::min (w.start, t + hop) : std::max (floorT, w.start - 0.06);
+    }
+    for (size_t i = 0; i < words.size(); ++i)
+    {
+        auto& w = words[i];
+        const double limit = i + 1 < words.size() ? words[i + 1].start : (double) loud.size() * hop;
+        double t = std::min (w.start + 0.1, limit), silentSince = -1.0, end = std::min (w.start + 0.1, limit);
+        for (; t < limit && t < w.start + 15.0; t += hop)
+        {
+            if (at (t) >= quiet) { silentSince = -1.0; end = t + hop; }
+            else if (silentSince < 0.0) silentSince = t;
+            else if (t - silentSince > 0.18) break;   // a consonant dips for less than this
+        }
+        w.end = std::max (w.start + 0.05, std::min (end, limit));
+    }
+}
+
 // Where syllables may begin: before a consonant that is followed by a vowel, after an earlier vowel.
 size_t syllableStart (const std::string& word, double fraction)
 {
@@ -94,7 +126,7 @@ std::string buildLyricSheet (const std::vector<SungWord>& words, const std::vect
             const double len = std::max (0.05, w.end - w.start), into = c.time - w.start;
             if (into <= late) { on[next - 1].push_back ({ 0, c.name }); continue; }
             // Still holding the word - unless the next one is about to land.
-            if (c.time < w.end && ! (next < words.size() && words[next].start - c.time < 0.15))
+            if (c.time < w.end && ! (next < words.size() && words[next].start - c.time < 0.2))
             {
                 size_t at = syllableStart (w.text, into / len);
                 if (at == 0 && into / len > 0.4) at = w.text.size();                                   // changes while the word is held

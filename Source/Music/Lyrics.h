@@ -15,6 +15,10 @@ struct TimedLine { double start = 0.0, end = 0.0; std::string text; };      // a
 // Words from a transcriber, tidied: no empty or bracketed noise ("[Music]", "(applause)"), times in order.
 std::vector<SungWord> tidyWords (std::vector<SungWord> words);
 
+// Speech models mark roughly when a word is heard, not how long it is held. This uses the loudness of
+// the voice (one value every `hop` seconds) to find where phrases really begin and how long words last.
+void fitToVoice (std::vector<SungWord>& words, const std::vector<float>& loudness, double hop);
+
 // Lyrics with each chord in [brackets] at the syllable it was played on. A breath starts a new line,
 // a long gap a new verse; chords played with no singing stand on their own.
 std::string buildLyricSheet (const std::vector<SungWord>& words, const std::vector<PlayedChord>& chords);

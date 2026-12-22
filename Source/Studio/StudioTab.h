@@ -78,7 +78,7 @@ private:
     // Cameras run only while this tab is showing or a video is being made, so their lights go off with it.
     void check()
     {
-        const bool now = isShowing();
+        const bool now = isShowing() || (previewOnly && isVisible() && getParentComponent() != nullptr);
         if (now == active) return;
         active = now;
         if (now)
@@ -165,5 +165,6 @@ private:
     juce::File made;
     juce::uint32 lastFrame = 0;
     bool active = false;
+    const bool previewOnly = juce::SystemStats::getEnvironmentVariable ("CANOPY_STUDIO_PREVIEW", {}).isNotEmpty();
 };
 } // namespace canopy

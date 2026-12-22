@@ -2,6 +2,7 @@
 #include "Chords.h"
 #include "Lyrics.h"
 #include <cctype>
+#include <cmath>
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
@@ -142,6 +143,18 @@ int main()
         eq (lineAt (lines, 3.0) == 0 && lineAt (lines, 6.0) == 1 && lineAt (lines, 1.0) == -1 && lineAt (lines, 20.0) == -1 ? "yes" : "no", "yes", "current line");
         const auto tidy = tidyWords ({ { 0, 1, "[Music" }, { 1, 2, "playing]" }, { 2, 5, " Hold" }, { 3, 4, "me" }, { 4, 4, "." }, { 5, 6, "(applause)" }, { 6, 7, "\xe2\x99\xaa" } });
         eq (tidy.size() == 2 && tidy[0].text == "Hold" && tidy[0].end == 3 && tidy[1].text == "me." ? "yes" : "no", "yes", "noise removed, overlaps fixed");
+        {
+            // "Hold" sung for 2.5 s, straight into "me" for 1 s, then a breath and "close" - each marked late and short.
+            std::vector<float> loud (400, 0.001f);
+            for (int i = 50; i < 225; ++i) loud[(size_t) i] = 0.3f;     // 1.0 - 4.5 s
+            for (int i = 100; i < 104; ++i) loud[(size_t) i] = 0.01f;   // a consonant
+            for (int i = 275; i < 350; ++i) loud[(size_t) i] = 0.25f;   // 5.5 - 7.0 s
+            std::vector<SungWord> v { { 1.2, 1.25, "Hold" }, { 3.56, 3.6, "me" }, { 5.7, 5.75, "close" } };
+            fitToVoice (v, loud, 0.02);
+            auto near = [] (double a, double b) { return std::abs (a - b) < 0.05; };
+            eq (near (v[0].start, 1.0) && near (v[0].end, 3.5) && near (v[1].end, 4.5) && near (v[2].start, 5.5) && near (v[2].end, 7.0) ? "yes" : "no", "yes", "held words get their real length");
+            eq (buildLyricSheet (v, { { 1.0, "G" }, { 3.4, "C" }, { 5.5, "D" } }), "[G]Hold [C]me [D]close", "slow singing stays on one line");
+        }
         eq (buildLyricSheet ({}, { { 0, "C" }, { 1, "G" } }), "[C]  [G]", "no singing: chords only");
         for (auto& p : std::vector<std::pair<std::string, std::string>> { { "worthy", "thy" }, { "glory", "ry" }, { "love", "love" }, { "forsake", "sake" }, { "always", "ways" } })
             eq (p.first.substr (syllableStart (p.first, 0.6)), p.second, "syllable of " + p.first);

@@ -23,6 +23,13 @@ int main (int argc, char** argv)
     while (! finished && juce::Time::getMillisecondCounterHiRes() - began < 1500000) juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
     check (finished && good, "transcribed: " + t.error());
     printf ("  took %.1f s including any download\n", (juce::Time::getMillisecondCounterHiRes() - began) / 1000.0);
+    if (Transcriber::hasModel (*model))
+    {
+        std::vector<SungWord> again; juce::String e;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        Transcriber::transcribe (wav, Transcriber::modelFile (*model), model->alignmentPreset, "en", again, e, nullptr, {});
+        printf ("  listening alone took %.1f s\n", (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0);
+    }
     juce::String all;
     double last = -1.0; bool ordered = true;
     for (auto& w : result.words) { printf ("  %6.2f - %6.2f  %s\n", w.start, w.end, w.text.c_str()); all << juce::String (w.text).toLowerCase() << " "; ordered = ordered && w.start >= last; last = w.start; }
