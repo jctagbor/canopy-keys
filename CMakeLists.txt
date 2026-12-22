@@ -99,6 +99,9 @@ set(CANOPY_MUSIC_SOURCES
     Source/Studio/Studio.cpp
     Source/Studio/Video_none.cpp)
 if(APPLE)
+    set(CMAKE_OBJCXX_STANDARD 17)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    enable_language(OBJC)      # whisper.cpp's Metal files are plain Objective-C
     enable_language(OBJCXX)
     list(APPEND CANOPY_MUSIC_SOURCES Source/Studio/Video_mac.mm)
 elseif(WIN32)
