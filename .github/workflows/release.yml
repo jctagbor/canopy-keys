@@ -25,7 +25,9 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     name: macOS (universal) - DMG with pkg installer
-    runs-on: macos-15
+    # Intel runners: the free Apple Silicon pool often has no machine for 15 min and the job is dropped.
+    # Either kind builds the same universal (arm64 + x86_64) binary.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
 
