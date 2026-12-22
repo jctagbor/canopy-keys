@@ -4,6 +4,8 @@ name: Tests
 # which need the internet.
 on:
   workflow_dispatch:
+  push:
+    branches: [v1.5]
 
 jobs:
   test:
